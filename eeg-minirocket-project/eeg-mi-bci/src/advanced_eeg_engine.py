@@ -198,7 +198,7 @@ class AdvancedEEGPipeline:
         else:
             val_dl = None
             
-        opt = torch.optim.AdamW(self.model.parameters(), lr=self.lr, weight_decay=5e-4)
+        opt = torch.optim.AdamW(self.model.parameters(), lr=self.lr, weight_decay=1e-2)
         sched = torch.optim.lr_scheduler.OneCycleLR(
             opt, max_lr=self.lr, steps_per_epoch=len(dl), epochs=self.epochs
         )

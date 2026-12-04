@@ -93,7 +93,7 @@ class EEGNet(nn.Module):
 class EEGNet_Pipeline:
     def __init__(self, epochs=100, batch_size=32, lr=1e-3, channels=22, samples=656, num_classes=4,
                  device="auto", amp=True, patience=9999,
-                 F1=32, D=2, F2=64, kernel_length=64, dropout=0.0, label_smoothing=0.0, task_type="classification"):
+                 F1=32, D=2, F2=64, kernel_length=64, dropout=0.45, label_smoothing=0.1, task_type="classification"):
         self.epochs = epochs
         self.batch_size = batch_size
         self.lr = lr
@@ -110,7 +110,7 @@ class EEGNet_Pipeline:
             self.criterion = nn.MSELoss()
         else:
             self.criterion = nn.CrossEntropyLoss(label_smoothing=label_smoothing)
-        self.optimizer = optim.AdamW(self.model.parameters(), lr=self.lr, weight_decay=0.0)
+        self.optimizer = optim.AdamW(self.model.parameters(), lr=self.lr, weight_decay=1e-2)
         self.scheduler = optim.lr_scheduler.CosineAnnealingLR(self.optimizer, T_max=max(1, epochs), eta_min=1e-6)
         
         self.training_time = 0.0

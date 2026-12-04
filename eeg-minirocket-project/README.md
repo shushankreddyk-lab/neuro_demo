@@ -58,18 +58,6 @@ cd eeg-mi-bci
 streamlit run dashboard/app.py
 ```
 
-### 2. Production React + FastAPI Platform
-```bash
-# Start FastAPI Backend
-cd neuro-move-release/backend
-python run.py
-
-# Start React Frontend
-cd neuro-move-release/frontend
-npm install
-npm run dev
-```
-
 ---
 
 ## 🧠 Supported Neural Architectures

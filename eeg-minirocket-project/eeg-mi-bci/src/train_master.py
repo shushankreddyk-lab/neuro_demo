@@ -13,7 +13,7 @@ import shutil
 import datetime
 import argparse
 from sklearn.model_selection import train_test_split
-from sklearn.metrics import accuracy_score
+from sklearn.metrics import accuracy_score, f1_score
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'src')))
 from binary_parser import load_local_eeg_data
@@ -521,11 +521,37 @@ def train_models(mode, group_id, data_dir, models_dir, dataset_path="", model_na
     
         cnn_tf_pipeline.save(os.path.join(models_dir, f"{model_prefix}_cnn_transformer_{sub_str}_{timestamp}.pth"))
 
-    # Removed Deep ConvNet and CSP+LDA as requested
+    elif model_name == "EEGNet":
+        print(json.dumps({"type": "progress", "message": "Training EEGNet..."}), flush=True)
+        print(json.dumps({"type": "reset_chart"}), flush=True)
+
+        eegnet_pipeline = EEGNet_Pipeline(
+            num_classes=num_cls,
+            channels=X.shape[1],
+            samples=X.shape[2],
+            epochs=epochs,
+            lr=lr,
+            batch_size=64,
+            task_type=task_type
+        )
+
+        try:
+            if args.finetune_model:
+                eegnet_pipeline.load(args.finetune_model)
+            eegnet_pipeline.fit(X_train, y_train, X_val, y_val)
+        except Exception as e:
+            print(json.dumps({"type": "error", "message": str(e)}), flush=True)
+            sys.exit(1)
+
+        eegnet_pipeline.save(os.path.join(models_dir, f"{model_prefix}_eegnet_{sub_str}_{timestamp}.pth"))
+
+    # Removed Shallow ConvNet, Deep ConvNet and CSP+LDA as requested
 
     # Compute final metrics for the completion message
     final_acc = 0.0
+    train_acc = 0.0
     val_acc = 0.0
+    f1_val = 0.0
     latency_ms = 0.0
     try:
         import time
@@ -542,16 +568,17 @@ def train_models(mode, group_id, data_dir, models_dir, dataset_path="", model_na
             end_t = time.time()
             latency_ms = (end_t - start_t) * 1000.0
             
-            # Measure final validation accuracy
+            # Measure final test accuracy & weighted F1 score
             y_pred_all = pipeline_to_eval.predict(X_test)
             final_acc = float(accuracy_score(y_test, y_pred_all))
+            f1_val = float(f1_score(y_test, y_pred_all, average="weighted", zero_division=0))
             
             y_pred_val = pipeline_to_eval.predict(X_val)
             val_acc = float(accuracy_score(y_val, y_pred_val))
             
+            y_pred_train = pipeline_to_eval.predict(X_train)
+            train_acc = float(accuracy_score(y_train, y_pred_train))
             if model_name == "MiniRocket":
-                y_pred_train = pipeline_to_eval.predict(X_train)
-                train_acc = float(accuracy_score(y_train, y_pred_train))
                 print(json.dumps({
                     "type": "chart_update",
                     "epoch": epochs,
@@ -566,7 +593,9 @@ def train_models(mode, group_id, data_dir, models_dir, dataset_path="", model_na
     print(json.dumps({
         "type": "complete", 
         "message": f"Training completed successfully for {model_name} on {model_prefix}!",
+        "train_acc": train_acc,
         "final_val_acc": final_acc,
+        "f1_score": f1_val,
         "latency_ms": latency_ms
     }), flush=True)
 
@@ -583,7 +612,9 @@ def train_models(mode, group_id, data_dir, models_dir, dataset_path="", model_na
             "Model": model_name,
             "Dataset": ds_name,
             "Subject_Range": f"{sub_start}-{sub_end}",
+            "Train Accuracy": f"{train_acc*100:.2f}%",
             "Accuracy": f"{final_acc*100:.2f}%",
+            "F1 Score": f"{f1_val*100:.2f}%",
             "Latency (ms)": f"{latency_ms:.2f}"
         }])
         
@@ -654,6 +685,8 @@ if __name__ == "__main__":
                 sys.exit(1)
     if args.model == "all":
         architectures = ["MiniRocket", "CNN-LSTM", "EEGNet", "CNN+TRANSFORMER"]
+    elif args.model.lower() in ("cnn-transformer", "cnn+transformer", "transformer"):
+        architectures = ["CNN+TRANSFORMER"]
     else:
         architectures = [args.model]
         

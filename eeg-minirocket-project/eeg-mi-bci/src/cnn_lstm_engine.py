@@ -71,58 +71,54 @@ class PositionalEncoding(nn.Module):
 
 class CNN_LSTM_Network(nn.Module):
     def __init__(self, num_classes=4, channels=20, samples=656,
-                 cnn_width=128, lstm_hidden=128, tf_layers=2, tf_heads=4, p_drop=0.25):
+                 cnn_width=64, lstm_hidden=64, tf_layers=0, tf_heads=4, p_drop=0.25):
         super().__init__()
         self.num_classes = num_classes
         self.in_channels = channels
         self.stem = nn.Sequential(
-            MultiScaleConvBlock(channels, 64, 0.10),
-            nn.MaxPool1d(2),
-            MultiScaleConvBlock(64, 128, 0.15, 0.05),
-            nn.MaxPool1d(2),
-            MultiScaleConvBlock(128, cnn_width, 0.20, 0.10),
-            nn.MaxPool1d(2))
-        self.conv1 = self.stem[0].b1[0]
-        self.bn1 = nn.BatchNorm1d(64)
-        self.relu1 = nn.SiLU()
-        self.pool1 = nn.MaxPool1d(2)
-        self.conv2 = self.stem[2].b1[0]
-        self.bn2 = nn.BatchNorm1d(128)
-        self.relu2 = nn.SiLU()
-        self.pool2 = nn.MaxPool1d(2)
-        self.lstm = nn.LSTM(input_size=cnn_width, hidden_size=lstm_hidden,
-                            num_layers=2, batch_first=True, bidirectional=True, dropout=p_drop)
+            nn.Conv1d(channels, cnn_width, kernel_size=25, padding=12, bias=False),
+            nn.BatchNorm1d(cnn_width),
+            nn.ELU(),
+            nn.AvgPool1d(4),
+            nn.Dropout(p_drop),
+            nn.Conv1d(cnn_width, cnn_width, kernel_size=7, padding=3, bias=False),
+            nn.BatchNorm1d(cnn_width),
+            nn.ELU(),
+            nn.AvgPool1d(4),
+            nn.Dropout(p_drop),
+        )
+        self.lstm = nn.LSTM(
+            input_size=cnn_width,
+            hidden_size=lstm_hidden,
+            num_layers=1,
+            batch_first=True,
+            bidirectional=True,
+        )
         d = lstm_hidden * 2
-        self.pos = PositionalEncoding(d)
-        lyr = nn.TransformerEncoderLayer(d_model=d, nhead=tf_heads, dim_feedforward=d * 4,
-                                         dropout=p_drop, batch_first=True, activation="gelu")
-        self.transformer = nn.TransformerEncoder(lyr, num_layers=tf_layers)
         self.norm = nn.LayerNorm(d)
-        self.attn = nn.Sequential(nn.Linear(d, d // 2), nn.Tanh(), nn.Linear(d // 2, 1))
-        self.fc1 = nn.Linear(d, 128)
-        self.relu3 = nn.SiLU()
         self.dropout = nn.Dropout(p_drop)
-        self.fc2 = nn.Linear(128, 64)
-        self.relu4 = nn.SiLU()
+        self.fc1 = nn.Linear(d * 2, 64)
+        self.act = nn.ELU()
         self.fc3 = nn.Linear(64, num_classes)
+
     def forward(self, x):
         if x.dim() == 4:
             x = x.squeeze(1)
-        x = self.stem(x)
-        x = x.permute(0, 2, 1)
-        x, _ = self.lstm(x)
-        x = self.norm(self.transformer(self.pos(x)))
-        w = torch.softmax(self.attn(x), dim=1)
-        x = (x * w).sum(dim=1)
-        x = self.dropout(self.relu3(self.fc1(x)))
-        x = self.relu4(self.fc2(x))
+        x = self.stem(x)              # (B, cnn_width, T/16)
+        x = x.permute(0, 2, 1)        # (B, T/16, cnn_width)
+        x, _ = self.lstm(x)           # (B, T/16, 2*lstm_hidden)
+        x = self.norm(x)
+        x_mean = x.mean(dim=1)
+        x_max = x.max(dim=1).values
+        x = torch.cat([x_mean, x_max], dim=1)
+        x = self.dropout(self.act(self.fc1(x)))
         return self.fc3(x)
 
 class CNN_LSTM_Pipeline:
-    def __init__(self, epochs=100, batch_size=64, lr=3e-3, channels=10, samples=656, num_classes=4,
-                 device="auto", amp=True, patience=12,
-                 cnn_width=128, lstm_hidden=128, tf_layers=2, tf_heads=4,
-                 dropout=0.25, label_smoothing=0.05, task_type="classification"):
+    def __init__(self, epochs=100, batch_size=64, lr=2e-3, channels=10, samples=656, num_classes=4,
+                 device="auto", amp=True, patience=15,
+                 cnn_width=64, lstm_hidden=64, tf_layers=0, tf_heads=4,
+                 dropout=0.40, label_smoothing=0.1, task_type="classification"):
         self.epochs = epochs
         self.batch_size = batch_size
         self.lr = lr
@@ -131,12 +127,12 @@ class CNN_LSTM_Pipeline:
         self.patience = patience
         self.scaler = torch.amp.GradScaler("cuda") if self.amp else None
         self.model = CNN_LSTM_Network(
-            num_classes=num_classes, channels=channels, cnn_width=cnn_width,
+            num_classes=num_classes, channels=channels, samples=samples, cnn_width=cnn_width,
             lstm_hidden=lstm_hidden, tf_layers=tf_layers, tf_heads=tf_heads,
             p_drop=dropout).to(self.device)
         self.criterion = nn.CrossEntropyLoss(label_smoothing=label_smoothing)
-        self.optimizer = optim.AdamW(self.model.parameters(), lr=self.lr, weight_decay=1e-2)
-        self.scheduler = optim.lr_scheduler.CosineAnnealingLR(self.optimizer, T_max=max(1, epochs))
+        self.optimizer = optim.AdamW(self.model.parameters(), lr=self.lr, weight_decay=5e-3)
+        self.scheduler = optim.lr_scheduler.CosineAnnealingLR(self.optimizer, T_max=max(1, epochs), eta_min=1e-5)
         # NOTE: raw LR 3e-3 is for normalized data; effective LR is warmed up in fit()
         self.training_time = 0.0
         self.mean = None

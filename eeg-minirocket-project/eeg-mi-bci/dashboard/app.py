@@ -1,19 +1,102 @@
 
 import streamlit as st
+import os
+import sys
+import time
+
+st.set_page_config(layout="wide", page_title="NeuroDecoder MI-BCI", page_icon="🧠", initial_sidebar_state="collapsed")
+
+# Instant warm-dark loading screen while heavy ML/CUDA libraries initialize
+_boot_loader = st.empty()
+_boot_loader.markdown("""
+<style>
+    html, body, .stApp { background-color: #100b09 !important; color: #f6f2ee !important; }
+    section[data-testid="stSidebar"], div[data-testid="stSidebarCollapsedControl"] { display: none !important; }
+    @keyframes boot-bar {
+        0% { transform: translateX(-100%); }
+        50% { transform: translateX(60%); }
+        100% { transform: translateX(220%); }
+    }
+    .boot-wrap {
+        min-height: 70vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    .boot-card {
+        width: 100%;
+        max-width: 440px;
+        background: #181210;
+        border: 1px solid rgba(255, 160, 110, 0.14);
+        border-radius: 16px;
+        padding: 28px 30px;
+        box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+    }
+    .boot-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        background: rgba(255, 86, 48, 0.12);
+        border: 1px solid rgba(255, 107, 74, 0.32);
+        border-radius: 999px;
+        padding: 3px 10px;
+        font-size: 0.65rem;
+        font-weight: 600;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #ff8a65;
+        margin-bottom: 12px;
+    }
+    .boot-dot {
+        width: 6px; height: 6px; border-radius: 50%; background: #ff5630;
+    }
+    .boot-title {
+        font-size: 1.25rem;
+        font-weight: 700;
+        color: #f6f2ee;
+        margin: 0 0 6px 0;
+        letter-spacing: -0.02em;
+    }
+    .boot-sub {
+        font-size: 0.84rem;
+        color: #b4a69e;
+        margin: 0 0 18px 0;
+    }
+    .boot-track {
+        height: 5px;
+        width: 100%;
+        background: #110d0b;
+        border-radius: 999px;
+        overflow: hidden;
+        border: 1px solid rgba(255, 160, 110, 0.1);
+    }
+    .boot-fill {
+        height: 100%;
+        width: 45%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #ff5630 0%, #ff8c1a 55%, #ffb300 100%);
+        animation: boot-bar 1.3s ease-in-out infinite;
+    }
+</style>
+<div class="boot-wrap">
+    <div class="boot-card">
+        <div class="boot-pill"><span class="boot-dot"></span> BCI Telemetry Boot</div>
+        <div class="boot-title">NEURO_MOVE · MI-BCI Platform</div>
+        <div class="boot-sub">Loading neural decoding engines &amp; CUDA runtime…</div>
+        <div class="boot-track"><div class="boot-fill"></div></div>
+    </div>
+</div>
+""", unsafe_allow_html=True)
+
 import streamlit.components.v1 as components
 from streamlit_option_menu import option_menu
 import streamlit_lottie as st_lottie
 import requests
-
 import numpy as np
 import pandas as pd
-import time
-import os
 import matplotlib.pyplot as plt
 from PIL import Image
-import sys
-
-import sys
 
 # --- Force CUDA torch from D:\pip_packages (overrides system CPU torch) ---
 _D_PKGS = r"D:\pip_packages"
@@ -23,15 +106,6 @@ if _D_PKGS not in sys.path:
 # Ensure src is in path to import modules, prioritizing it over the root src
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 sys.path.insert(0, os.path.abspath(os.path.dirname(__file__)))
-
-from three_components import (
-    render_bionic_hand_3d,
-    render_neural_pipeline_3d,
-    render_cranial_topomap_3d,
-    render_wavelet_spectrogram_3d,
-    render_confusion_matrix_3d,
-    render_neural_manifold_3d
-)
 
 try:
     import torch
@@ -46,978 +120,334 @@ def get_model_pipelines():
     from src.advanced_eeg_engine import AdvancedEEGPipeline
     from src.minirocket_engine import MiniRocketPipeline
     from src.eegnet_engine import EEGNet_Pipeline
-    from src.convnets_engine import ConvNet_Pipeline
+    from src.transformer_engine import CNN_Transformer_Pipeline
     from src.cnn_lstm_engine import CNN_LSTM_Pipeline
-    return AdvancedEEGPipeline, MiniRocketPipeline, EEGNet_Pipeline, ConvNet_Pipeline, CNN_LSTM_Pipeline
+    return AdvancedEEGPipeline, MiniRocketPipeline, EEGNet_Pipeline, CNN_Transformer_Pipeline, CNN_LSTM_Pipeline
 
-st.set_page_config(layout="wide", page_title="NeuroDecoder MI-BCI", page_icon="🧠")
+_boot_loader.empty()
 
 st.markdown("""
 <style>
-    /* 3D Tab Drop Animation */
-    @keyframes dropIn3D {
-        0% { opacity: 0; transform: translateY(-50px) rotateX(90deg); }
-        100% { opacity: 1; transform: translateY(0) rotateX(0deg); }
-    }
-    
-    /* ZERO HORIZONTAL SCROLLING - Clean Responsive Flex-Wrap Tabs */
-    [data-baseweb="tab-list"], div[data-testid="stTabs"] > div:first-child {
-        opacity: 0;
-        transform-origin: top;
-        animation: dropIn3D 0.8s cubic-bezier(0.175, 0.885, 0.32, 1.275) 0.2s forwards;
-        perspective: 1000px;
-        transform-style: preserve-3d;
-        overflow-x: hidden !important;
-        white-space: normal !important;
-        flex-wrap: wrap !important;
-        gap: 8px !important;
-        padding-bottom: 14px !important;
-        scrollbar-width: none !important;
-    }
-    
-    [data-baseweb="tab-list"]::-webkit-scrollbar, div[data-testid="stTabs"] > div:first-child::-webkit-scrollbar {
-        display: none !important;
-    }
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
 
-    /* 3D Tab Buttons */
-    [data-baseweb="tab"], button[data-testid="stTab"] {
-        background: linear-gradient(145deg, #1e293b, #0f172a) !important;
-        border: 1px solid rgba(255,255,255,0.05) !important;
-        border-radius: 8px !important;
-        margin-right: 12px !important;
-        padding: 12px 24px !important;
-        color: #94a3b8 !important;
-        box-shadow: 4px 4px 10px rgba(0,0,0,0.5), -2px -2px 5px rgba(255,255,255,0.03), inset 0 1px 0 rgba(255,255,255,0.05) !important;
-        transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1) !important;
-        transform: translateY(0);
-        position: relative;
-        font-weight: 500 !important;
-    }
-    
-    [data-baseweb="tab"]:hover, button[data-testid="stTab"]:hover {
-        transform: translateY(-2px);
-        color: #f8fafc !important;
-        box-shadow: 6px 6px 12px rgba(0,0,0,0.6), -2px -2px 6px rgba(255,255,255,0.05), inset 0 1px 0 rgba(255,255,255,0.1) !important;
-        background: linear-gradient(145deg, #334155, #1e293b) !important;
-    }
-    
-    [data-baseweb="tab"][aria-selected="true"], button[data-testid="stTab"][aria-selected="true"] {
-        background: linear-gradient(145deg, #0ea5e9, #0284c7) !important;
-        color: #ffffff !important;
-        box-shadow: inset 2px 2px 5px rgba(0,0,0,0.3), inset -1px -1px 2px rgba(255,255,255,0.2) !important;
-        transform: translateY(2px);
-        border: 1px solid #0369a1 !important;
-    }
-    
-    [data-baseweb="tab-highlight"], div[data-testid="stTabs"] > div:first-child > div:last-child {
-        display: none !important; /* Hide default underline */
-    }
-
-    /* Import clean aerospace/medical typography */
-    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@300;400;500;600&display=swap');
-
-    /* Prevent any accidental horizontal window overflow */
     html, body, .stApp {
         overflow-x: hidden !important;
         max-width: 100vw !important;
+        background-color: #100b09 !important;
+        background-image:
+            radial-gradient(ellipse 65% 40% at 30% 0%, rgba(255, 90, 48, 0.08), transparent 60%),
+            linear-gradient(rgba(255, 140, 90, 0.022) 1px, transparent 1px),
+            linear-gradient(90deg, rgba(255, 140, 90, 0.022) 1px, transparent 1px) !important;
+        background-size: 100% 100%, 36px 36px, 36px 36px !important;
+        font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif !important;
+        color: #f6f2ee;
     }
+
+    header[data-testid="stHeader"] {
+        background: transparent !important;
+    }
+
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #100b09; }
+    ::-webkit-scrollbar-thumb { background: #332620; border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #ff6b3d; }
+
+    section[data-testid="stSidebar"], div[data-testid="stSidebarCollapsedControl"] {
+        display: none !important;
+    }
+
     .main .block-container {
-        max-width: 1380px !important;
-        padding-left: 2rem !important;
-        padding-right: 2rem !important;
-        overflow-x: hidden !important;
-    }
-    /* Global Application Background - High-end clinical matte dark */
-    .stApp {
-        background-color: #070a13 !important;
-        background-image: 
-            linear-gradient(rgba(255, 255, 255, 0.015) 1px, transparent 1px),
-            linear-gradient(90deg, rgba(255, 255, 255, 0.015) 1px, transparent 1px);
-        background-size: 40px 40px;
-        font-family: 'Plus Jakarta Sans', -apple-system, sans-serif !important;
-        color: #cbd5e1;
+        max-width: 1280px !important;
+        padding: 1.25rem 2rem 2.5rem 2rem !important;
     }
 
     h1, h2, h3, h4, h5, h6 {
-        font-family: 'Plus Jakarta Sans', sans-serif !important;
+        font-family: 'Inter', -apple-system, sans-serif !important;
         letter-spacing: -0.02em;
-        color: #f8fafc !important;
-        font-weight: 700 !important;
+        color: #f6f2ee !important;
+        font-weight: 600 !important;
     }
 
     p, li, span {
-        font-family: 'Plus Jakarta Sans', sans-serif;
-        color: #94a3b8;
-        line-height: 1.65;
+        font-family: 'Inter', -apple-system, sans-serif;
+        color: #b4a69e;
+        line-height: 1.55;
     }
 
-    /* === LIQUID 3D NEURAL SURFACE SYSTEM === */
-    @keyframes liquidFlow {
-        0% { background-position: 0% 50%; }
-        50% { background-position: 100% 50%; }
-        100% { background-position: 0% 50%; }
+    /* Clean Warm-Dark Cards & Panels */
+    .glass-card, .neuro-3d-card, .liquid-card,
+    .glass-panel, .neuro-3d-panel, .liquid-panel {
+        background: #181210 !important;
+        border: 1px solid rgba(255, 160, 110, 0.12) !important;
+        border-radius: 14px !important;
+        padding: 20px 24px !important;
+        margin-bottom: 16px !important;
+        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35) !important;
+        transition: border-color 0.2s ease !important;
     }
 
-    @keyframes liquidRipple {
-        0% { transform: translate(-50%, -50%) rotate(0deg) scale(1); }
-        50% { transform: translate(-50%, -50%) rotate(180deg) scale(1.08); }
-        100% { transform: translate(-50%, -50%) rotate(360deg) scale(1); }
+    .glass-card:hover, .neuro-3d-card:hover, .liquid-card:hover,
+    .glass-panel:hover, .neuro-3d-panel:hover, .liquid-panel:hover {
+        border-color: rgba(255, 120, 60, 0.35) !important;
     }
 
-    .glass-card, .neuro-3d-card, .liquid-card {
-        background: radial-gradient(circle at 20% 20%, rgba(14, 165, 233, 0.08) 0%, transparent 40%),
-                    radial-gradient(circle at 80% 80%, rgba(99, 102, 241, 0.06) 0%, transparent 40%),
-                    linear-gradient(135deg, #0e1526 0%, #060a14 100%) !important;
-        background-size: 200% 200% !important;
-        border: 1px solid rgba(56, 189, 248, 0.25) !important;
-        border-radius: 16px !important;
-        padding: 24px 28px !important;
-        position: relative;
-        overflow: hidden;
-        transform: perspective(1200px) translateZ(0);
-        transform-style: preserve-3d;
-        box-shadow: 
-            0 16px 40px -8px rgba(0, 0, 0, 0.8),
-            0 0 20px rgba(14, 165, 233, 0.08),
-            inset 0 1px 2px rgba(255, 255, 255, 0.15),
-            inset 0 -3px 6px rgba(0, 0, 0, 0.6) !important;
-        transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1) !important;
-        animation: liquidFlow 14s ease infinite;
-    }
-
-    /* Ambient Liquid Mercury Specular Sheen */
-    .glass-card::before, .neuro-3d-card::before, .liquid-card::before {
-        content: "";
-        position: absolute;
-        top: -50%; left: -50%;
-        width: 200%; height: 200%;
-        background: radial-gradient(circle at 50% 50%, rgba(56, 189, 248, 0.12) 0%, rgba(99, 102, 241, 0.04) 30%, transparent 60%);
-        pointer-events: none;
-        animation: liquidRipple 20s linear infinite;
-        opacity: 0.6;
-        z-index: 0;
-    }
-
-    .glass-card > *, .neuro-3d-card > *, .liquid-card > * {
-        position: relative;
-        z-index: 1;
-    }
-
-    .glass-card:hover, .neuro-3d-card:hover, .liquid-card:hover {
-        transform: perspective(1200px) translateY(-6px) translateZ(16px) rotateX(1deg) !important;
-        border-color: rgba(56, 189, 248, 0.6) !important;
-        box-shadow: 
-            0 28px 60px -10px rgba(0, 0, 0, 0.9),
-            0 0 35px rgba(14, 165, 233, 0.3),
-            inset 0 2px 4px rgba(255, 255, 255, 0.25) !important;
-    }
-
-    /* === LIQUID 3D METRIC CHASSIS === */
+    /* Compact KPI Cards */
     .kpi-card {
-        background: radial-gradient(circle at 10% 10%, rgba(56, 189, 248, 0.1) 0%, transparent 50%),
-                    linear-gradient(150deg, #101828 0%, #070c17 100%) !important;
-        border: 1px solid rgba(56, 189, 248, 0.2) !important;
-        border-top: 1px solid rgba(56, 189, 248, 0.45) !important;
-        border-radius: 12px !important;
-        padding: 18px 20px !important;
+        background: #181210 !important;
+        border: 1px solid rgba(255, 160, 110, 0.12) !important;
+        border-radius: 14px !important;
+        padding: 14px 16px !important;
+        min-height: 94px !important;
+        display: flex !important;
+        flex-direction: column !important;
+        justify-content: space-between !important;
         text-align: left !important;
-        box-shadow: 
-            0 10px 24px rgba(0, 0, 0, 0.6),
-            0 0 15px rgba(14, 165, 233, 0.08),
-            inset 0 1px 2px rgba(255, 255, 255, 0.12),
-            inset 0 -2px 3px rgba(0, 0, 0, 0.5) !important;
-        transform: perspective(800px) translateZ(0);
-        transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1) !important;
-        position: relative;
-        overflow: hidden;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25) !important;
+        transition: border-color 0.2s ease !important;
     }
     .kpi-card:hover {
-        border-color: #38bdf8 !important;
-        transform: perspective(800px) translateY(-4px) translateZ(10px) !important;
-        box-shadow: 0 18px 36px rgba(0, 0, 0, 0.75), 0 0 25px rgba(56, 189, 248, 0.3) !important;
+        border-color: rgba(255, 110, 50, 0.45) !important;
     }
     .kpi-value {
-        font-size: 1.7rem;
+        font-size: clamp(1rem, 1.25vw, 1.3rem);
         font-weight: 700;
         font-family: 'JetBrains Mono', monospace;
-        color: #38bdf8;
+        color: #f6f2ee;
         margin: 0;
-        line-height: 1.1;
+        line-height: 1.2;
+        white-space: nowrap;
+        letter-spacing: -0.02em;
     }
     .kpi-label {
         font-size: 0.68rem;
         text-transform: uppercase;
-        letter-spacing: 0.1em;
-        color: #64748b;
+        letter-spacing: 0.06em;
+        color: #8a7b73;
         margin-top: 6px;
-        font-weight: 600;
+        font-weight: 500;
     }
     .kpi-sub {
         font-size: 0.72rem;
-        color: #10b981;
-        margin-top: 4px;
+        color: #ff8a3d;
+        margin-top: 2px;
         font-family: 'JetBrains Mono', monospace;
     }
 
-    /* === LIQUID 3D DATA PANELS === */
-    .glass-panel, .neuro-3d-panel, .liquid-panel {
-        background: radial-gradient(circle at 15% 15%, rgba(14, 165, 233, 0.07) 0%, transparent 45%),
-                    linear-gradient(145deg, #0e1627 0%, #060a15 100%) !important;
-        border: 1px solid rgba(56, 189, 248, 0.25) !important;
-        border-top: 1px solid rgba(56, 189, 248, 0.4) !important;
-        border-radius: 14px !important;
-        padding: 24px !important;
-        box-shadow: 
-            0 14px 34px rgba(0, 0, 0, 0.65),
-            inset 0 1px 2px rgba(255, 255, 255, 0.1) !important;
-        margin-bottom: 22px !important;
-        transform: perspective(1000px) translateZ(0);
-        transition: all 0.35s cubic-bezier(0.16, 1, 0.3, 1) !important;
-    }
-    .glass-panel:hover, .neuro-3d-panel:hover, .liquid-panel:hover {
-        border-color: #38bdf8 !important;
-        transform: perspective(1000px) translateY(-4px) translateZ(10px) !important;
-        box-shadow: 0 22px 48px rgba(0, 0, 0, 0.8), 0 0 25px rgba(14, 165, 233, 0.25) !important;
-    }
-
-    /* === HERO HEADER === */
+    /* Hero Header */
     .hero-badge {
         display: inline-flex;
         align-items: center;
-        gap: 8px;
-        background: transparent;
-        border: 1px solid rgba(255, 255, 255, 0.15);
+        gap: 7px;
+        background: rgba(255, 86, 48, 0.12);
+        border: 1px solid rgba(255, 107, 74, 0.32);
         border-radius: 999px;
-        padding: 6px 20px;
-        font-size: 0.7rem;
-        font-weight: 500;
-        letter-spacing: 0.15em;
+        padding: 4px 12px;
+        font-size: 0.68rem;
+        font-weight: 600;
+        letter-spacing: 0.08em;
         text-transform: uppercase;
-        color: #ffffff;
-        margin-bottom: 20px;
+        color: #ff8a65;
+        margin-bottom: 10px;
     }
     .pulse-dot {
         width: 6px;
         height: 6px;
         border-radius: 50%;
-        background: #ffffff;
-        animation: pulse-ring 3s infinite;
+        background: #ff5630;
         display: inline-block;
     }
-    @keyframes pulse-ring {
-        0% { opacity: 1; }
-        50% { opacity: 0.3; }
-        100% { opacity: 1; }
-    }
     .hero-title {
-        font-size: 3.5rem !important;
-        font-family: 'Playfair Display', serif !important;
-        font-weight: 400 !important;
-        line-height: 1.1 !important;
-        letter-spacing: 0.02em !important;
-        color: #ffffff !important;
-        margin-bottom: 12px !important;
+        font-size: 1.75rem !important;
+        font-weight: 700 !important;
+        line-height: 1.2 !important;
+        letter-spacing: -0.025em !important;
+        color: #f6f2ee !important;
+        margin-bottom: 4px !important;
     }
     .hero-subtitle {
-        font-size: 1.0rem;
-        color: #94a3b8;
-        font-weight: 300;
-        letter-spacing: 0.05em;
-        max-width: 720px;
-        line-height: 1.8;
-        font-family: 'Noto Sans JP', sans-serif;
-    }
-
-    /* === FIT-SONG INSPIRED ELEGANT TABS === */
-    .stTabs [data-baseweb="tab-list"] {
-        gap: 24px;
-        background: transparent;
-        padding: 0 0 10px 0;
-        border-bottom: 1px solid rgba(255,255,255,0.08) !important;
-        box-shadow: none !important;
-        border-radius: 0;
-    }
-    .stTabs [data-baseweb="tab"] {
-        height: auto;
-        background: transparent !important;
-        padding: 10px 0;
-        color: #64748b;
+        font-size: 0.9rem;
+        color: #b4a69e;
         font-weight: 400;
-        font-family: 'Noto Sans JP', sans-serif;
-        font-size: 0.85rem;
-        letter-spacing: 0.08em;
-        border: none !important;
-        transition: color 0.3s ease;
-    }
-    .stTabs [data-baseweb="tab"]:hover {
-        background: transparent !important;
-        color: #ffffff;
-    }
-    .stTabs [aria-selected="true"] {
-        background: transparent !important;
-        color: #ffffff !important;
-        border: none !important;
-        box-shadow: none !important;
-        border-bottom: 2px solid #ffffff !important;
-        border-radius: 0 !important;
-        text-shadow: none !important;
-        font-weight: 500 !important;
+        max-width: 780px;
+        line-height: 1.5;
     }
 
-    /* === 3D GLASSY BUTTONS === */
-    .stButton>button {
-        background: linear-gradient(135deg, rgba(255, 255, 255, 0.15), rgba(255, 255, 255, 0.05)) !important;
-        backdrop-filter: blur(12px) saturate(150%) !important;
-        -webkit-backdrop-filter: blur(12px) saturate(150%) !important;
-        color: #ffffff !important;
-        border: 1px solid rgba(255, 255, 255, 0.2) !important;
-        border-top: 1px solid rgba(255, 255, 255, 0.4) !important;
-        border-left: 1px solid rgba(255, 255, 255, 0.4) !important;
-        border-radius: 12px !important;
-        padding: 12px 24px !important;
+    /* Clean Integrated Tabs */
+    [data-baseweb="tab-list"], div[data-testid="stTabs"] > div:first-child {
+        gap: 6px !important;
+        border-bottom: 1px solid rgba(255, 160, 110, 0.12) !important;
+        padding-bottom: 8px !important;
+        flex-wrap: wrap !important;
+    }
+    [data-baseweb="tab"], button[data-testid="stTab"] {
+        background: transparent !important;
+        border: 1px solid transparent !important;
+        border-radius: 8px !important;
+        padding: 7px 14px !important;
+        color: #b4a69e !important;
         font-weight: 500 !important;
-        font-family: 'Noto Sans JP', sans-serif !important;
-        letter-spacing: 0.1em !important;
-        transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275) !important;
-        box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4), inset 0 2px 4px rgba(255, 255, 255, 0.2) !important;
-        text-transform: none !important;
-        position: relative;
-        overflow: hidden;
+        font-size: 0.85rem !important;
+        transition: all 0.15s ease !important;
     }
-    .stButton>button::before {
-        content: '';
-        position: absolute;
-        top: 0; left: -100%; width: 50%; height: 100%;
-        background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.4), transparent);
-        transform: skewX(-25deg);
-        transition: all 0.5s;
+    [data-baseweb="tab"]:hover, button[data-testid="stTab"]:hover {
+        color: #f6f2ee !important;
+        background: #211916 !important;
     }
-    .stButton>button:hover::before {
-        left: 150%;
+    [data-baseweb="tab"][aria-selected="true"], button[data-testid="stTab"][aria-selected="true"] {
+        background: rgba(255, 94, 54, 0.14) !important;
+        color: #ff8a3d !important;
+        border: 1px solid rgba(255, 120, 60, 0.35) !important;
+    }
+    [data-baseweb="tab-highlight"], div[data-testid="stTabs"] > div:first-child > div:last-child {
+        display: none !important;
+    }
+
+    /* Clean Buttons */
+    .stButton>button {
+        background: #1f1714 !important;
+        color: #f6f2ee !important;
+        border: 1px solid rgba(255, 160, 110, 0.16) !important;
+        border-radius: 10px !important;
+        padding: 8px 16px !important;
+        font-weight: 500 !important;
+        transition: all 0.15s ease !important;
     }
     .stButton>button:hover {
-        background: linear-gradient(135deg, rgba(255, 255, 255, 0.25), rgba(255, 255, 255, 0.1)) !important;
-        transform: perspective(1000px) translateZ(10px) translateY(-4px) !important;
-        box-shadow: 0 12px 40px rgba(0, 212, 255, 0.4), inset 0 2px 4px rgba(255, 255, 255, 0.3) !important;
-        border-color: rgba(0, 212, 255, 0.5) !important;
+        border-color: rgba(255, 120, 60, 0.45) !important;
+        background: #291e1a !important;
     }
-    .stButton>button:active {
-        transform: perspective(1000px) translateZ(0px) translateY(2px) !important;
-        box-shadow: 0 4px 15px rgba(0, 0, 0, 0.5), inset 0 2px 5px rgba(0, 0, 0, 0.2) !important;
-    }
-    
     .stButton>button[kind="primary"] {
-        background: linear-gradient(135deg, rgba(0, 212, 255, 0.3), rgba(168, 85, 247, 0.3)) !important;
-        border: 1px solid rgba(0, 212, 255, 0.5) !important;
-        border-top: 1px solid rgba(0, 212, 255, 0.8) !important;
-        border-left: 1px solid rgba(0, 212, 255, 0.8) !important;
-        box-shadow: 0 10px 30px rgba(168, 85, 247, 0.4), inset 0 2px 4px rgba(255, 255, 255, 0.3) !important;
-        font-weight: 600 !important;
+        background: linear-gradient(90deg, #ff5630 0%, #ff8c1a 55%, #ffb300 100%) !important;
+        border: none !important;
+        color: #120c0a !important;
+        font-weight: 700 !important;
+        box-shadow: 0 4px 20px rgba(255, 110, 48, 0.3) !important;
     }
     .stButton>button[kind="primary"]:hover {
-        background: linear-gradient(135deg, rgba(0, 212, 255, 0.4), rgba(168, 85, 247, 0.4)) !important;
-        box-shadow: 0 15px 50px rgba(0, 212, 255, 0.6), inset 0 2px 4px rgba(255, 255, 255, 0.5) !important;
+        filter: brightness(1.06) !important;
+        box-shadow: 0 6px 26px rgba(255, 130, 36, 0.42) !important;
     }
 
-    /* === 3D STAGE: perspective scene, tilt cards, hologram === */
-    .stage3d { perspective: 1400px; perspective-origin: 50% 0%; }
-    .tilt3d {
-        transform-style: preserve-3d;
-        transform: rotateX(6deg) rotateY(-8deg);
-        transition: transform .5s ease, box-shadow .5s ease;
-        box-shadow: 0 30px 80px -20px rgba(0,212,255,.25), 0 10px 40px rgba(0,0,0,.5);
-        border: 1px solid rgba(0,212,255,.25);
+    /* Expanders, Sliders, Inputs, Metrics */
+    div[data-testid="stExpander"] {
+        background: #181210 !important;
+        border: 1px solid rgba(255, 160, 110, 0.12) !important;
+        border-radius: 12px !important;
+        overflow: hidden !important;
     }
-    .tilt3d:hover { transform: rotateX(0deg) rotateY(0deg) translateZ(30px); }
-    .holo-ring {
-        width: 220px; height: 220px; margin: 0 auto; border-radius: 50%;
-        background: radial-gradient(circle, rgba(0,212,255,.35) 0%, rgba(168,85,247,.15) 45%, transparent 70%);
-        border: 2px solid rgba(0,212,255,.5);
-        box-shadow: 0 0 60px rgba(0,212,255,.5), inset 0 0 60px rgba(168,85,247,.4);
-        animation: holo-spin 8s linear infinite;
-        display: flex; align-items: center; justify-content: center;
-        font-size: 4rem; transform-style: preserve-3d;
+    div[data-testid="stExpander"] summary {
+        color: #f6f2ee !important;
+        font-weight: 500 !important;
     }
-    @keyframes holo-spin {
-        0% { transform: rotateY(0deg) rotateX(10deg); }
-        50% { transform: rotateY(180deg) rotateX(-10deg); }
-        100% { transform: rotateY(360deg) rotateX(10deg); }
+    div[data-testid="stMetric"] {
+        background: #181210 !important;
+        border: 1px solid rgba(255, 160, 110, 0.12) !important;
+        border-radius: 12px !important;
+        padding: 12px 14px !important;
     }
-    .float3d { animation: float3d 6s ease-in-out infinite; transform-style: preserve-3d; }
-    @keyframes float3d {
-        0%,100% { transform: translateY(0) rotateX(4deg) rotateY(-4deg); }
-        50% { transform: translateY(-16px) rotateX(-4deg) rotateY(4deg); }
-    }
-    .gpu-badge {
-        display: inline-flex; align-items: center; gap: 8px;
-        background: linear-gradient(135deg, rgba(0,212,255,.2), rgba(168,85,247,.2));
-        border: 1px solid rgba(0,212,255,.5); border-radius: 999px;
-        padding: 6px 18px; font-size: .75rem; letter-spacing: .12em;
-        text-transform: uppercase; color: #00e5ff;
-        box-shadow: 0 0 24px rgba(0,212,255,.35);
-    }
-    .neon-title {
-        background: linear-gradient(90deg, #00e5ff, #a855f7, #f43f5e, #00e5ff);
-        background-size: 300% 100%;
-        -webkit-background-clip: text; background-clip: text; color: transparent;
-        animation: neon-slide 6s linear infinite;
-        font-weight: 800 !important;
-    }
-    @keyframes neon-slide { 0% { background-position: 0% 50%; } 100% { background-position: 300% 50%; } }
-
-    /* === 3D MEDIA CONTAINER === */
-    .media-container {
-        border-radius: 12px;
-        overflow: hidden;
-        border: 1px solid rgba(255,255,255,0.08);
-        background: rgba(255,255,255,0.02);
-        margin-bottom: 20px;
-    }
-
-    /* === METRICS & ALERTS === */
     div[data-testid="stMetricValue"] {
-        font-family: 'Playfair Display', serif !important;
-        font-weight: 400;
-        color: #ffffff;
+        font-family: 'JetBrains Mono', monospace !important;
+        font-weight: 600;
+        color: #f6f2ee !important;
+    }
+    div[data-baseweb="select"] > div,
+    div[data-baseweb="input"] > div,
+    div[data-baseweb="base-input"] {
+        background: #110d0b !important;
+        border-color: rgba(255, 160, 110, 0.14) !important;
+        border-radius: 10px !important;
+        color: #f6f2ee !important;
+    }
+    div[data-baseweb="select"] > div:hover,
+    div[data-baseweb="input"] > div:focus-within {
+        border-color: #ff6b3d !important;
+    }
+    div[data-baseweb="slider"] [role="slider"] {
+        background: #ff5630 !important;
+        border: 2px solid #f6f2ee !important;
+        box-shadow: 0 0 10px rgba(255, 86, 48, 0.5) !important;
+    }
+    div[data-testid="stProgress"] > div > div > div {
+        background: linear-gradient(90deg, #ff5630, #ff8c1a, #ffb300) !important;
+    }
+
+    /* Media, Alerts, Dividers */
+    .media-container, .prob-container {
+        border-radius: 12px;
+        border: 1px solid rgba(255, 160, 110, 0.12);
+        background: #181210;
+        padding: 16px;
+        margin-bottom: 16px;
     }
     .stAlert {
-        background: rgba(255, 255, 255, 0.02);
-        border: 1px solid rgba(255, 255, 255, 0.1);
-        border-radius: 8px;
-        color: #c8d6e5;
+        background: #181210 !important;
+        border: 1px solid rgba(255, 160, 110, 0.14) !important;
+        border-radius: 12px !important;
+        color: #f6f2ee !important;
     }
-
-    /* === DATAFRAME === */
-    .stDataFrame { border-radius: 8px; overflow: hidden; }
-
-    /* === INPUTS === */
-    .stSelectbox>div>div>div,
-    .stTextInput>div>div>input,
-    .stSlider { color: #c8d6e5 !important; }
-    div[data-baseweb="select"] > div {
-        background: rgba(255,255,255,0.02) !important;
-        border: 1px solid rgba(255,255,255,0.1) !important;
-        border-radius: 8px !important;
-        color: #c8d6e5 !important;
-    }
-
-    /* === DIVIDER === */
-    hr { border-color: rgba(255,255,255,0.08) !important; margin: 28px 0 !important; }
-
-    /* === SCROLLBAR === */
-    ::-webkit-scrollbar { width: 4px; height: 4px; }
-    ::-webkit-scrollbar-track { background: transparent; }
-    ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 999px; }
-    ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.3); }
-
+    hr { border-color: rgba(255, 160, 110, 0.1) !important; margin: 20px 0 !important; }
     img { border-radius: 8px; }
-
-    .prob-container {
-        background: rgba(255, 255, 255, 0.02);
-        backdrop-filter: blur(12px);
-        -webkit-backdrop-filter: blur(12px);
-        padding: 24px;
-        border-radius: 12px;
-        border: 1px solid rgba(255, 255, 255, 0.05);
-        margin-top: 10px;
-        transition: background 0.3s ease;
-    }
-    .prob-container:hover {
-        background: rgba(255, 255, 255, 0.035);
-    }
-    .stApp {
-        background-color: transparent !important;
-    }
 </style>
 """, unsafe_allow_html=True)
 
-# =============================================================================
-# GLOBAL FULLSCREEN THREE.JS WEBGL 3D NEURAL SYNAPSE BACKGROUND CANVAS
-# =============================================================================
-components.html("""
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="utf-8">
-    <style>
-        html, body {
-            margin: 0; padding: 0; width: 100%; height: 100%;
-            overflow: hidden; background: #070a13;
-        }
-        #webgl-bg-canvas {
-            position: fixed; top: 0; left: 0;
-            width: 100vw; height: 100vh;
-            z-index: -9999; pointer-events: none;
-        }
-    </style>
-</head>
-<body>
-    <canvas id="webgl-bg-canvas"></canvas>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-    <script>
-        const canvas = document.getElementById('webgl-bg-canvas');
-        const renderer = new THREE.WebGLRenderer({ canvas: canvas, alpha: true, antialias: true });
-        renderer.setSize(window.innerWidth, window.innerHeight);
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-
-        const scene = new THREE.Scene();
-        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
-        camera.position.z = 35;
-
-        // Neural Particle Field
-        const count = 3000;
-        const geometry = new THREE.BufferGeometry();
-        const positions = new Float32Array(count * 3);
-        const velocities = [];
-
-        for(let i = 0; i < count; i++) {
-            positions[i*3] = (Math.random() - 0.5) * 80;
-            positions[i*3+1] = (Math.random() - 0.5) * 80;
-            positions[i*3+2] = (Math.random() - 0.5) * 60;
-            velocities.push({
-                x: (Math.random() - 0.5) * 0.03,
-                y: (Math.random() - 0.5) * 0.03,
-                z: (Math.random() - 0.5) * 0.03
-            });
-        }
-        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-
-        const material = new THREE.PointsMaterial({
-            color: 0x38bdf8,
-            size: 0.28,
-            transparent: true,
-            opacity: 0.65,
-            blending: THREE.AdditiveBlending
-        });
-        const particleMesh = new THREE.Points(geometry, material);
-        scene.add(particleMesh);
-
-        // Ambient Rotating Neural Rings
-        const ringGeo = new THREE.TorusGeometry(18, 0.06, 16, 100);
-        const ringMat = new THREE.MeshBasicMaterial({ color: 0x0284c7, transparent: true, opacity: 0.25 });
-        const ring1 = new THREE.Mesh(ringGeo, ringMat);
-        ring1.rotation.x = Math.PI / 3;
-        scene.add(ring1);
-
-        const ring2 = new THREE.Mesh(new THREE.TorusGeometry(24, 0.05, 16, 100), new THREE.MeshBasicMaterial({ color: 0x6366f1, transparent: true, opacity: 0.2 }));
-        ring2.rotation.y = Math.PI / 4;
-        scene.add(ring2);
-
-        // Window resize
-        window.addEventListener('resize', () => {
-            camera.aspect = window.innerWidth / window.innerHeight;
-            camera.updateProjectionMatrix();
-            renderer.setSize(window.innerWidth, window.innerHeight);
-        });
-
-        // Mouse Parallax
-        let mouseX = 0, mouseY = 0;
-        window.addEventListener('mousemove', (e) => {
-            mouseX = (e.clientX - window.innerWidth / 2) * 0.001;
-            mouseY = (e.clientY - window.innerHeight / 2) * 0.001;
-        });
-
-        function animate() {
-            requestAnimationFrame(animate);
-
-            particleMesh.rotation.y += 0.0008;
-            particleMesh.rotation.x += 0.0004;
-            ring1.rotation.z += 0.0015;
-            ring2.rotation.x += 0.0012;
-
-            camera.position.x += (mouseX * 10 - camera.position.x) * 0.03;
-            camera.position.y += (-mouseY * 10 - camera.position.y) * 0.03;
-
-            renderer.render(scene, camera);
-        }
-        animate();
-    </script>
-</body>
-</html>
-""", height=0)
-
 # ======================================================
-# HERO HEADER & 3D WEBGL BIOTECH EXPERIENCE
+# HERO HEADER & TOP DATASET BAR
 # ======================================================
-st.markdown("""
-<div style="padding: 10px 0 10px 0;">
-    <div style="display:flex; gap:28px; align-items:center; flex-wrap:wrap;">
-        <div style="flex:1; min-width:280px;">
-            <div class="hero-badge">
-                <span class="pulse-dot"></span>
-                Neural Decoding System &nbsp;·&nbsp; 7 Benchmark Datasets &nbsp;·&nbsp; Real-time Telemetry
-            </div>
-            <h1 class="hero-title" style="font-size: 2.8rem; font-weight: 800; color: #f8fafc; letter-spacing: -0.03em; margin-bottom: 8px;">
-                NEURO_MOVE · Advanced MI-BCI Platform
-            </h1>
-            <p class="hero-subtitle" style="font-size: 1.05rem; color: #94a3b8; line-height: 1.6; max-width: 900px;">
-                An interactive Brain-Computer Interface benchmarking platform evaluating <strong style="color:#38bdf8">MiniRocket</strong>, <strong style="color:#818cf8">CNN-LSTM</strong>, <strong style="color:#0284c7">EEGNet</strong>, and <strong style="color:#34d399">Conformer/Transformer</strong> models for real-time Motor Imagery neural signal classification.
-            </p>
+h_col1, h_col2 = st.columns([3.2, 1.2], gap="large")
+with h_col1:
+    st.markdown("""
+    <div style="padding: 4px 0 6px 0;">
+        <div class="hero-badge">
+            <span class="pulse-dot"></span>
+            Neural Decoding System &nbsp;·&nbsp; 7 Benchmark Datasets &nbsp;·&nbsp; Real-time Telemetry
         </div>
+        <h1 class="hero-title" style="font-size: 1.75rem; font-weight: 700; letter-spacing: -0.025em; margin-bottom: 4px;">
+            NEURO_MOVE · Advanced MI-BCI Platform
+        </h1>
+        <p class="hero-subtitle" style="font-size: 0.9rem; color: #b4a69e; line-height: 1.5; max-width: 780px;">
+            Benchmarking MiniRocket, CNN-LSTM, EEGNet, and Conformer/Transformer models for real-time Motor Imagery neural signal classification.
+        </p>
     </div>
-</div>
-""", unsafe_allow_html=True)
+    """, unsafe_allow_html=True)
 
-# -----------------------------------------------------------------------------
-# MAIN 3D WEBGL INTERACTIVE HOLOGRAPHIC CORTEX & ELECTRODE CONSTELLATION
-# -----------------------------------------------------------------------------
-components.html("""
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="utf-8">
-    <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
-        body { 
-            background: #060913; 
-            overflow: hidden; 
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-            color: #e2e8f0;
-        }
-        #canvas-container {
-            position: relative;
-            width: 100%;
-            height: 520px;
-            border: 1px solid #1e293b;
-            border-radius: 12px;
-            overflow: hidden;
-            background: radial-gradient(circle at 50% 50%, #0c1424 0%, #03060d 100%);
-        }
-        #hud-overlay {
-            position: absolute;
-            top: 16px;
-            left: 20px;
-            z-index: 10;
-            pointer-events: none;
-        }
-        .hud-tag {
-            font-family: 'JetBrains Mono', Consolas, monospace;
-            font-size: 11px;
-            letter-spacing: 0.12em;
-            text-transform: uppercase;
-            color: #38bdf8;
-            background: rgba(14, 165, 233, 0.12);
-            border: 1px solid rgba(14, 165, 233, 0.35);
-            padding: 4px 10px;
-            border-radius: 4px;
-            display: inline-block;
-            margin-bottom: 8px;
-        }
-        .hud-title {
-            font-size: 20px;
-            font-weight: 700;
-            color: #f8fafc;
-            letter-spacing: -0.01em;
-        }
-        .hud-subtitle {
-            font-size: 12px;
-            color: #64748b;
-            margin-top: 4px;
-        }
-        #controls-hud {
-            position: absolute;
-            bottom: 16px;
-            right: 20px;
-            z-index: 10;
-            display: flex;
-            gap: 8px;
-        }
-        .ctrl-btn {
-            background: rgba(15, 23, 42, 0.9);
-            border: 1px solid #334155;
-            color: #cbd5e1;
-            font-size: 11px;
-            padding: 8px 14px;
-            border-radius: 6px;
-            cursor: pointer;
-            transition: all 0.2s ease;
-            backdrop-filter: blur(8px);
-            font-weight: 500;
-        }
-        .ctrl-btn:hover {
-            background: #0284c7;
-            color: #ffffff;
-            border-color: #38bdf8;
-            transform: translateY(-1px);
-        }
-        #telemetry-bar {
-            position: absolute;
-            bottom: 16px;
-            left: 20px;
-            z-index: 10;
-            display: flex;
-            gap: 18px;
-            font-family: 'JetBrains Mono', monospace;
-            font-size: 11px;
-            color: #64748b;
-        }
-        .tele-val {
-            color: #10b981;
-            font-weight: 600;
-        }
-        #tooltip {
-            position: absolute;
-            z-index: 20;
-            background: rgba(15, 23, 42, 0.95);
-            border: 1px solid #38bdf8;
-            color: #f8fafc;
-            padding: 8px 12px;
-            border-radius: 6px;
-            font-size: 11px;
-            font-family: 'JetBrains Mono', monospace;
-            pointer-events: none;
-            display: none;
-            box-shadow: 0 4px 16px rgba(0,0,0,0.6);
-        }
-    </style>
-</head>
-<body>
-    <div id="canvas-container">
-        <div id="hud-overlay">
-            <div class="hud-tag">⚡ WebGL 3D Real-Time Biotech Canvas</div>
-            <div class="hud-title">Interactive 64-Channel Motor Cortex Hologram</div>
-            <div class="hud-subtitle">360° Drag to rotate · Scroll to zoom · Hover electrode nodes to inspect motor variance</div>
-        </div>
+with h_col2:
+    st.markdown("<div style='height: 14px;'></div>", unsafe_allow_html=True)
+    st.markdown("<div style='font-size:0.68rem; color:#8a7b73; font-family:JetBrains Mono, monospace; text-transform:uppercase; letter-spacing:0.08em; margin-bottom:6px;'>Target Dataset</div>", unsafe_allow_html=True)
+    selected_dataset_str = st.selectbox(
+        "Dataset",
+        ["PhysioNet Motor Imagery", "BCI Competition IV 2a", "High-Gamma Dataset", "Kaya Finger Movements", "WAY-EEG-GAL", "DREAMER Emotion", "NEMAR Finger MI"],
+        index=0,
+        label_visibility="collapsed"
+    )
 
-        <div id="telemetry-bar">
-            <div>HARDWARE: <span class="tele-val">24-bit Bio-Amp</span></div>
-            <div>SAMPLING: <span class="tele-val">250 Hz</span></div>
-            <div>SNR: <span class="tele-val">+18.4 dB</span></div>
-            <div>DIPOLES: <span class="tele-val">2,400 active</span></div>
-        </div>
-
-        <div id="controls-hud">
-            <button class="ctrl-btn" onclick="focusRegion('motor')">Focus Motor Cortex (C3/Cz/C4)</button>
-            <button class="ctrl-btn" onclick="focusRegion('frontal')">Frontal Planning Area</button>
-            <button class="ctrl-btn" onclick="resetCamera()">Reset Camera</button>
-        </div>
-
-        <div id="tooltip"></div>
-    </div>
-
-    <!-- Three.js + OrbitControls -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
-
-    <script>
-        const container = document.getElementById('canvas-container');
-        const tooltip = document.getElementById('tooltip');
-
-        const scene = new THREE.Scene();
-        const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 1000);
-        camera.position.set(0, 3.5, 9.5);
-
-        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-        renderer.setSize(container.clientWidth, container.clientHeight);
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-        container.appendChild(renderer.domElement);
-
-        const controls = new THREE.OrbitControls(camera, renderer.domElement);
-        controls.enableDamping = true;
-        controls.dampingFactor = 0.05;
-        controls.maxDistance = 16;
-        controls.minDistance = 3.5;
-
-        // Lighting
-        scene.add(new THREE.AmbientLight(0x0a1122, 2.5));
-        const pLight1 = new THREE.PointLight(0x38bdf8, 4.0, 50);
-        pLight1.position.set(5, 10, 8);
-        scene.add(pLight1);
-
-        const pLight2 = new THREE.PointLight(0x818cf8, 2.5, 50);
-        pLight2.position.set(-6, -5, -6);
-        scene.add(pLight2);
-
-        // Procedural 3D Cortex
-        const brainGroup = new THREE.Group();
-        scene.add(brainGroup);
-
-        const leftHemiGeo = new THREE.SphereGeometry(2.8, 54, 54);
-        leftHemiGeo.scale(0.85, 0.95, 1.25);
-        const pos = leftHemiGeo.attributes.position;
-        for (let i = 0; i < pos.count; i++) {
-            const u = pos.getX(i);
-            const v = pos.getY(i);
-            const w = pos.getZ(i);
-            const noise = Math.sin(u * 5.0) * Math.cos(v * 5.0) * Math.sin(w * 5.0) * 0.11;
-            pos.setXYZ(i, u + noise, v + noise, w + noise);
-        }
-        leftHemiGeo.computeVertexNormals();
-
-        const cortexMat = new THREE.MeshStandardMaterial({
-            color: 0x0f172a,
-            roughness: 0.35,
-            metalness: 0.85,
-            wireframe: true,
-            transparent: true,
-            opacity: 0.45
-        });
-
-        const leftHemi = new THREE.Mesh(leftHemiGeo, cortexMat);
-        leftHemi.position.x = -0.55;
-        brainGroup.add(leftHemi);
-
-        const rightHemi = leftHemi.clone();
-        rightHemi.position.x = 0.55;
-        brainGroup.add(rightHemi);
-
-        // Core glow
-        const coreGeo = new THREE.SphereGeometry(2.1, 32, 32);
-        coreGeo.scale(0.9, 0.85, 1.15);
-        const coreMat = new THREE.MeshBasicMaterial({
-            color: 0x0284c7,
-            wireframe: false,
-            transparent: true,
-            opacity: 0.18
-        });
-        brainGroup.add(new THREE.Mesh(coreGeo, coreMat));
-
-        // 64-Channel 10-20 Electrodes
-        const electrodeData = [
-            { name: 'Cz', x: 0, y: 2.85, z: 0, motor: true },
-            { name: 'C1', x: -0.65, y: 2.75, z: 0, motor: true },
-            { name: 'C2', x: 0.65, y: 2.75, z: 0, motor: true },
-            { name: 'C3', x: -1.35, y: 2.55, z: 0, motor: true },
-            { name: 'C4', x: 1.35, y: 2.55, z: 0, motor: true },
-            { name: 'C5', x: -2.05, y: 2.15, z: 0, motor: true },
-            { name: 'C6', x: 2.05, y: 2.15, z: 0, motor: true },
-            { name: 'FCz', x: 0, y: 2.75, z: 0.9, motor: true },
-            { name: 'FC3', x: -1.25, y: 2.45, z: 0.85, motor: true },
-            { name: 'FC4', x: 1.25, y: 2.45, z: 0.85, motor: true },
-            { name: 'CPz', x: 0, y: 2.75, z: -0.9, motor: true },
-            { name: 'CP3', x: -1.25, y: 2.45, z: -0.85, motor: true },
-            { name: 'CP4', x: 1.25, y: 2.45, z: -0.85, motor: true },
-            { name: 'Fz', x: 0, y: 2.55, z: 1.8, motor: false },
-            { name: 'F3', x: -1.15, y: 2.25, z: 1.7, motor: false },
-            { name: 'F4', x: 1.15, y: 2.25, z: 1.7, motor: false },
-            { name: 'Fp1', x: -0.75, y: 1.7, z: 2.7, motor: false },
-            { name: 'Fp2', x: 0.75, y: 1.7, z: 2.7, motor: false },
-            { name: 'Pz', x: 0, y: 2.45, z: -1.8, motor: false },
-            { name: 'P3', x: -1.15, y: 2.15, z: -1.75, motor: false },
-            { name: 'P4', x: 1.15, y: 2.15, z: -1.75, motor: false },
-            { name: 'Oz', x: 0, y: 1.35, z: -2.85, motor: false },
-            { name: 'O1', x: -0.85, y: 1.35, z: -2.75, motor: false },
-            { name: 'O2', x: 0.85, y: 1.35, z: -2.75, motor: false }
-        ];
-
-        const electrodePins = [];
-        const pinGeo = new THREE.SphereGeometry(0.13, 16, 16);
-
-        electrodeData.forEach(ch => {
-            const pinMat = new THREE.MeshStandardMaterial({
-                color: ch.motor ? 0x00f5ff : 0x818cf8,
-                emissive: ch.motor ? 0x00f5ff : 0x4f46e5,
-                emissiveIntensity: ch.motor ? 1.0 : 0.45,
-                metalness: 0.95,
-                roughness: 0.1
-            });
-            const pin = new THREE.Mesh(pinGeo, pinMat);
-            pin.position.set(ch.x, ch.y, ch.z);
-            pin.userData = ch;
-            brainGroup.add(pin);
-            electrodePins.push(pin);
-
-            const stemGeo = new THREE.CylinderGeometry(0.015, 0.015, 0.4);
-            const stemMat = new THREE.MeshBasicMaterial({ color: 0x334155 });
-            const stem = new THREE.Mesh(stemGeo, stemMat);
-            stem.position.set(ch.x, ch.y - 0.15, ch.z);
-            brainGroup.add(stem);
-        });
-
-        // Synaptic particles
-        const particleCount = 2400;
-        const pGeo = new THREE.BufferGeometry();
-        const pPositions = new Float32Array(particleCount * 3);
-        for (let i = 0; i < particleCount * 3; i += 3) {
-            const theta = Math.random() * Math.PI * 2;
-            const phi = Math.acos((Math.random() * 2) - 1);
-            const r = 2.4 + (Math.random() * 0.55);
-            pPositions[i] = r * Math.sin(phi) * Math.cos(theta);
-            pPositions[i + 1] = r * Math.sin(phi) * Math.sin(theta);
-            pPositions[i + 2] = r * Math.cos(phi) * 1.15;
-        }
-        pGeo.setAttribute('position', new THREE.BufferAttribute(pPositions, 3));
-
-        const pMat = new THREE.PointsMaterial({
-            color: 0x38bdf8,
-            size: 0.055,
-            transparent: true,
-            opacity: 0.8,
-            blending: THREE.AdditiveBlending
-        });
-        const particles = new THREE.Points(pGeo, pMat);
-        brainGroup.add(particles);
-
-        // Raycasting
-        const raycaster = new THREE.Raycaster();
-        const mouse = new THREE.Vector2();
-
-        container.addEventListener('mousemove', (e) => {
-            const rect = container.getBoundingClientRect();
-            mouse.x = ((e.clientX - rect.left) / container.clientWidth) * 2 - 1;
-            mouse.y = -((e.clientY - rect.top) / container.clientHeight) * 2 + 1;
-
-            raycaster.setFromCamera(mouse, camera);
-            const intersects = raycaster.intersectObjects(electrodePins);
-
-            if (intersects.length > 0) {
-                const hit = intersects[0].object.userData;
-                tooltip.style.display = 'block';
-                tooltip.style.left = (e.clientX - rect.left + 15) + 'px';
-                tooltip.style.top = (e.clientY - rect.top + 10) + 'px';
-                tooltip.innerHTML = `<strong>CHANNEL: ${hit.name}</strong><br>` +
-                    `Region: ${hit.motor ? 'Primary Motor Cortex' : 'Contextual Scalp'}<br>` +
-                    `Power: ${(Math.random() * 0.35 + 0.65).toFixed(3)} μV²`;
-            } else {
-                tooltip.style.display = 'none';
-            }
-        });
-
-        window.focusRegion = function(region) {
-            if (region === 'motor') {
-                camera.position.set(0, 7.5, 3.5);
-            } else if (region === 'frontal') {
-                camera.position.set(0, 2.5, 8.5);
-            }
-            controls.update();
-        };
-
-        window.resetCamera = function() {
-            camera.position.set(0, 3.5, 9.5);
-            controls.target.set(0, 0, 0);
-            controls.update();
-        };
-
-        let clock = new THREE.Clock();
-        function animate() {
-            requestAnimationFrame(animate);
-            const elapsedTime = clock.getElapsedTime();
-
-            brainGroup.rotation.y = elapsedTime * 0.07;
-
-            electrodePins.forEach((pin, idx) => {
-                if (pin.userData.motor) {
-                    const s = 1.0 + Math.sin(elapsedTime * 4.0 + idx) * 0.22;
-                    pin.scale.set(s, s, s);
-                }
-            });
-
-            controls.update();
-            renderer.render(scene, camera);
-        }
-        animate();
-
-        window.addEventListener('resize', () => {
-            camera.aspect = container.clientWidth / container.clientHeight;
-            camera.updateProjectionMatrix();
-            renderer.setSize(container.clientWidth, container.clientHeight);
-        });
-    </script>
-</body>
-</html>
-""", height=530)
-
-st.markdown("<br>", unsafe_allow_html=True)
+# --- Horizontal Navigation Bar ---
+selected_tab = option_menu(
+    menu_title=None,
+    options=[
+        "Overview",
+        "Model Architectures",
+        "Live Training Console",
+        "Live Training",
+        "Training Process",
+        "Preprocessing",
+        "Signal Analysis",
+        "Live Inference",
+        "Accuracy Analysis",
+        "Global Analytics",
+        "Technical Details"
+    ],
+    icons=["house", "building", "terminal", "lightning", "graph-up", "gear", "activity", "cpu", "bullseye", "globe", "sliders"],
+    default_index=0,
+    orientation="horizontal",
+    styles={
+        "container": {"padding": "6px !important", "background-color": "#181210", "border": "1px solid rgba(255, 160, 110, 0.12)", "border-radius": "12px", "margin-bottom": "14px"},
+        "nav": {"flex-wrap": "wrap", "gap": "4px"},
+        "icon": {"color": "#ff8a3d", "font-size": "13px"},
+        "nav-link": {"font-size": "12.5px", "text-align": "center", "margin": "2px", "padding": "7px 11px", "border-radius": "8px", "color": "#b4a69e", "--hover-color": "#211916", "font-weight": "500", "white-space": "nowrap"},
+        "nav-link-selected": {"background": "linear-gradient(90deg, rgba(255, 86, 48, 0.22), rgba(255, 140, 26, 0.14))", "border": "1px solid rgba(255, 120, 60, 0.4)", "font-weight": "600", "color": "#f6f2ee"},
+    }
+)
 
 # --- KPI Metrics Ribbon ---
 k1, k2, k3, k4, k5 = st.columns(5)
@@ -1038,46 +468,7 @@ for col, val, label, sub in kpi_data:
         </div>
         """, unsafe_allow_html=True)
 
-st.markdown("<br>", unsafe_allow_html=True)
-
-with st.sidebar:
-    st.markdown("<h2 style='text-align: center; color: #00d4ff; font-family: Playfair Display; margin-bottom: 30px;'>NeuroDecoder</h2>", unsafe_allow_html=True)
-
-    st.markdown("<div style='font-size:0.8rem; color:#8aa0b8; text-transform:uppercase; letter-spacing:0.1em; margin-bottom:8px;'>Global Target Dataset</div>", unsafe_allow_html=True)
-    selected_dataset_str = st.selectbox(
-        "Dataset",
-        ["PhysioNet Motor Imagery", "BCI Competition IV 2a", "High-Gamma Dataset", "Kaya Finger Movements", "WAY-EEG-GAL", "DREAMER Emotion", "NEMAR Finger MI"],
-        index=0,
-        label_visibility="collapsed"
-    )
-    st.markdown("<br>", unsafe_allow_html=True)
-
-    selected_tab = option_menu(
-        menu_title=None,
-        options=[
-            "🧠 Overview",
-            "🏗️ Model Architectures",
-            "💻 Live Training Console",
-            "🚀 Live Training",
-            "📊 Training Process",
-            "⚙️ Preprocessing",
-            "📈 Signal Analysis",
-            "🎯 Live Inference", 
-            "🔍 Accuracy Analysis", 
-            "📊 Global Analytics",
-            "📡 Technical Details"
-        ],
-        icons=["house", "building", "terminal", "lightning", "graph-up", "gear", "activity", "cpu", "bullseye", "globe", "gear"],
-        default_index=0,
-        styles={
-            "container": {"padding": "0!important", "background-color": "transparent"},
-            "icon": {"color": "#a855f7", "font-size": "20px"},
-            "nav-link": {"font-size": "15px", "text-align": "left", "margin":"5px 0", "--hover-color": "rgba(255,255,255,0.05)", "font-weight": "300"},
-            "nav-link-selected": {"background-color": "rgba(0, 212, 255, 0.15)", "border-left": "4px solid #00d4ff", "font-weight": "500", "color": "#fff"},
-        }
-    )
-    st.markdown("<hr style='border-color: rgba(255,255,255,0.1);'>", unsafe_allow_html=True)
-    st.markdown("<div style='text-align:center; font-size:12px; color:#666;'>BCI Engine v2.1<br>Powered by Tensor-Conformer</div>", unsafe_allow_html=True)
+st.markdown("<div style='height: 10px;'></div>", unsafe_allow_html=True)
 
 # Combine the technical tabs into one 'Technical Details' state
 
@@ -1090,79 +481,27 @@ def load_image(path):
     return None
 
 # --- TAB 1: OVERVIEW ---
-if selected_tab == '🧠 Overview':
+if selected_tab == 'Overview':
     st.markdown("<br>", unsafe_allow_html=True)
 
     st.markdown("""
-    <div style="background: linear-gradient(135deg, rgba(14,165,233,0.08) 0%, rgba(15,23,42,0.6) 100%);
-                border: 1px solid rgba(56, 189, 248, 0.2); border-radius: 12px; padding: 22px 28px; margin-bottom: 24px;">
+    <div style="background: #181210; border: 1px solid rgba(255, 160, 110, 0.12); border-radius: 14px; padding: 18px 22px; margin-bottom: 16px;">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
             <div>
-                <span style="font-family:'JetBrains Mono', monospace; font-size:11px; text-transform:uppercase; letter-spacing:0.12em; color:#38bdf8; background:rgba(56,189,248,0.1); border:1px solid rgba(56,189,248,0.3); padding:3px 8px; border-radius:4px;">
-                    ● SYSTEM SPECIFICATION
+                <span style="font-family:'JetBrains Mono', monospace; font-size:11px; text-transform:uppercase; letter-spacing:0.1em; color:#ff7b29;">
+                    ● System Specification
                 </span>
-                <h2 style="color:#f8fafc; font-size:1.6rem; font-weight:700; margin:8px 0 4px 0;">NEURO_MOVE · Enterprise Neuro-Telemetry Core</h2>
-                <p style="color:#94a3b8; font-size:0.92rem; margin:0; max-width:820px;">
-                    Deterministic multi-kernel Motor Imagery decoding across 7 benchmark cohorts with hardware-accelerated 3D WebGL spatial-temporal telemetry.
+                <h2 style="color: #f6f2ee; font-size:1.3rem; font-weight:600; margin:4px 0 4px 0;">NEURO_MOVE · Neuro-Telemetry Core</h2>
+                <p style="color:#b4a69e; font-size:0.88rem; margin:0; max-width:760px;">
+                    Deterministic multi-kernel Motor Imagery decoding across 7 benchmark cohorts with spatial-temporal telemetry.
                 </p>
             </div>
-            <div style="font-family:'JetBrains Mono', monospace; font-size:12px; text-align:right;">
-                <div style="color:#10b981; font-weight:600;">STATUS: CLINICAL READY</div>
-                <div style="color:#64748b;">LATENCY: 0.64 ms / INFERENCE</div>
-                <div style="color:#64748b;">PRECISION: IEEE P2731 COMPLIANT</div>
+            <div style="font-family:'JetBrains Mono', monospace; font-size:11.5px; text-align:right;">
+                <div style="color:#34d399; font-weight:600;">STATUS: CLINICAL READY</div>
+                <div style="color:#8a7b73;">LATENCY: 0.64 ms / INFERENCE</div>
+                <div style="color:#8a7b73;">PRECISION: IEEE P2731 COMPLIANT</div>
             </div>
         </div>
-    </div>
-    """, unsafe_allow_html=True)
-
-    st.markdown("<br>", unsafe_allow_html=True)
-
-    # Matter Sections
-    st.markdown("""
-    <div style="background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.05); border-radius:12px; padding:24px; margin-bottom:24px;">
-        <h3 style="color:#00d4ff; font-size:1.1rem; text-transform:uppercase; letter-spacing:0.08em; margin-top:0;"><strong>01. Abstract</strong></h3>
-        <p style="color:#c8d6e5; font-size:0.9rem; margin-bottom:8px;">
-            Brain-Computer Interfaces (BCIs) represent a transformative frontier in human-computer interaction, offering a direct communication pathway between the human brain and external devices by translating neural activity into executable control commands. Among the various non-invasive modalities, Electroencephalography (EEG)-based Motor Imagery (MI) is particularly prominent due to its high temporal resolution, portability, and non-reliance on external stimuli.
-        </p>
-        <p style="color:#c8d6e5; font-size:0.9rem; margin-bottom:0;">
-            This project, titled <strong>NEURO_MOVE</strong>, proposes a highly robust, scalable, and interactive MI-BCI framework. The core innovation lies in the deployment of the MiniRocket (Mini RandOm Convolutional KErnel Transform) architecture alongside CNN-LSTM hybrid models. Our optimized MiniRocket engine achieves extremely rapid convergence by applying thousands of deterministic kernels, maintaining state-of-the-art classification accuracy while reducing training times to mere seconds.
-        </p>
-    </div>
-    """, unsafe_allow_html=True)
-
-    st.markdown("""
-    <div style="background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.05); border-radius:12px; padding:24px; margin-bottom:24px;">
-        <h3 style="color:#00ff9a; font-size:1.1rem; text-transform:uppercase; letter-spacing:0.08em; margin-top:0;"><strong>02. Challenges in MI-EEG Decoding</strong></h3>
-        <ul style="color:#c8d6e5; font-size:0.9rem; margin-bottom:0; padding-left:20px; line-height:1.6;">
-            <li><strong>Low Signal-to-Noise Ratio (SNR):</strong> EEG recordings are heavily contaminated by environmental electrical noise (e.g., 50/60 Hz power line interference) and physiological artifacts (e.g., EOG from eye blinks, and EMG from muscle tension).</li>
-            <li><strong>High Dimensionality and Non-Stationarity:</strong> EEG data is highly dimensional (multi-channel, high sampling rate) and notoriously non-stationary. Neural responses vary drastically not only between different subjects (inter-subject variability) but also within the same subject across different recording sessions.</li>
-            <li><strong>Computational Bottlenecks:</strong> Modern Deep Learning architectures designed to handle this complexity demand substantial computational resources, rendering them difficult to deploy in embedded systems or portable BCI hardware that require near-instantaneous feedback.</li>
-        </ul>
-    </div>
-    """, unsafe_allow_html=True)
-
-    st.markdown("""
-    <div style="background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.05); border-radius:12px; padding:24px; margin-bottom:24px;">
-        <h3 style="color:#a855f7; font-size:1.1rem; text-transform:uppercase; letter-spacing:0.08em; margin-top:0;"><strong>03. Proposed Methodology</strong></h3>
-        <p style="color:#c8d6e5; font-size:0.9rem; margin-bottom:12px;">
-            The proposed <strong>NEURO_MOVE</strong> framework consists of a highly modular pipeline encompassing data ingestion, robust preprocessing, advanced feature extraction, and interactive classification:
-        </p>
-        <ul style="color:#c8d6e5; font-size:0.9rem; margin-bottom:0; padding-left:20px; line-height:1.6;">
-            <li><strong>Preprocessing and Spatial Filtering:</strong> Signals are strictly filtered between 4 Hz and 38 Hz. A crucial spatial filter, Common Average Reference (CAR), is applied to re-reference the data, removing widespread common-mode noise and sharpening focal activity over the motor cortex.</li>
-            <li><strong>MiniRocket Feature Extraction:</strong> Applies 10,000 deterministic, non-dilated convolutional kernels and extracts the Proportion of Positive Values (PPV). It bypasses traditional gradient-descent optimization for feature extraction, drastically reducing training times to fractions of a second.</li>
-            <li><strong>CNN-LSTM Hybrid Model:</strong> Combines a 1D-Convolutional Neural Network to handle the "spatial picture" of the electrodes, and an LSTM network to decode deeper sequential evolution and temporal dependencies in brainwaves.</li>
-        </ul>
-    </div>
-    """, unsafe_allow_html=True)
-
-    st.markdown("""
-    <div style="background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.05); border-radius:12px; padding:24px; margin-bottom:32px;">
-        <h3 style="color:#f59e0b; font-size:1.1rem; text-transform:uppercase; letter-spacing:0.08em; margin-top:0;"><strong>04. Project Evolution & Roadmap</strong></h3>
-        <ul style="color:#c8d6e5; font-size:0.9rem; margin-bottom:0; padding-left:20px; line-height:1.6;">
-            <li><strong>Dataset Expansion:</strong> Evolved from standardizing the massive 109-subject PhysioNet EEGMMIDB dataset (64-channel .edf) to integrating the notoriously difficult BCI Competition IV 2a dataset (22-channel .gdf).</li>
-            <li><strong>Multi-Model Benchmarking Suite:</strong> Expanding the platform beyond MiniRocket and CNN-LSTM to systematically include state-of-the-art architectures such as <strong>EEGNet</strong>, <strong>Shallow ConvNet</strong>, and <strong>Advanced Transformers</strong>.</li>
-            <li><strong>Ultimate Goal:</strong> A unified platform where a user can seamlessly upload raw EEG, select any modern architecture, and instantly compare decoding performance and training latency in real-time.</li>
-        </ul>
     </div>
     """, unsafe_allow_html=True)
 
@@ -1205,31 +544,31 @@ if selected_tab == '🧠 Overview':
 
         st.markdown(f"""
         <div class="glass-card">
-            <h3 style="color:#00d4ff; margin-top:0; font-size:1.1rem; text-transform:uppercase; letter-spacing:0.08em;">🎯 Clinical Context</h3>
-            <table style="width:100%; border-collapse:collapse; font-size:0.82rem;">
-                <tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
-                    <td style="color:#5a7a99; padding:8px 0; font-weight:600; width:40%;">DATASET</td>
-                    <td style="color:#c8d6e5;">{ds_name}</td>
+            <h3 style="color:#fafafa; margin-top:0; font-size:0.9rem; text-transform:uppercase; letter-spacing:0.06em;">Clinical Context</h3>
+            <table style="width:100%; border-collapse:collapse; font-size:0.84rem;">
+                <tr style="border-bottom:1px solid rgba(255,255,255,0.06);">
+                    <td style="color:#71717a; padding:9px 0; font-weight:600; width:38%; font-family:'JetBrains Mono',monospace; font-size:0.74rem;">DATASET</td>
+                    <td style="color:#e4e4e7;">{ds_name}</td>
                 </tr>
-                <tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
-                    <td style="color:#5a7a99; padding:8px 0; font-weight:600;">CLASSES</td>
-                    <td style="color:#c8d6e5;">{ds_classes}</td>
+                <tr style="border-bottom:1px solid rgba(255,255,255,0.06);">
+                    <td style="color:#71717a; padding:9px 0; font-weight:600; font-family:'JetBrains Mono',monospace; font-size:0.74rem;">CLASSES</td>
+                    <td style="color:#e4e4e7;">{ds_classes}</td>
                 </tr>
-                <tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
-                    <td style="color:#5a7a99; padding:8px 0; font-weight:600;">CHANNELS</td>
-                    <td style="color:#c8d6e5;">{ds_channels}</td>
+                <tr style="border-bottom:1px solid rgba(255,255,255,0.06);">
+                    <td style="color:#71717a; padding:9px 0; font-weight:600; font-family:'JetBrains Mono',monospace; font-size:0.74rem;">CHANNELS</td>
+                    <td style="color:#e4e4e7;">{ds_channels}</td>
                 </tr>
-                <tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
-                    <td style="color:#5a7a99; padding:8px 0; font-weight:600;">SAMPLING</td>
-                    <td style="color:#c8d6e5;">{ds_sampling}</td>
+                <tr style="border-bottom:1px solid rgba(255,255,255,0.06);">
+                    <td style="color:#71717a; padding:9px 0; font-weight:600; font-family:'JetBrains Mono',monospace; font-size:0.74rem;">SAMPLING</td>
+                    <td style="color:#e4e4e7;">{ds_sampling}</td>
                 </tr>
-                <tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
-                    <td style="color:#5a7a99; padding:8px 0; font-weight:600;">FILTERING</td>
-                    <td style="color:#c8d6e5;">4–38 Hz Bandpass · CAR Reference</td>
+                <tr style="border-bottom:1px solid rgba(255,255,255,0.06);">
+                    <td style="color:#71717a; padding:9px 0; font-weight:600; font-family:'JetBrains Mono',monospace; font-size:0.74rem;">FILTERING</td>
+                    <td style="color:#e4e4e7;">4–38 Hz Bandpass · CAR Reference</td>
                 </tr>
                 <tr>
-                    <td style="color:#5a7a99; padding:8px 0; font-weight:600;">SPLIT</td>
-                    <td style="color:#c8d6e5;">{ds_split}</td>
+                    <td style="color:#71717a; padding:9px 0; font-weight:600; font-family:'JetBrains Mono',monospace; font-size:0.74rem;">SPLIT</td>
+                    <td style="color:#e4e4e7;">{ds_split}</td>
                 </tr>
             </table>
         </div>
@@ -1238,26 +577,26 @@ if selected_tab == '🧠 Overview':
     with col2:
         st.markdown("""
         <div class="glass-card">
-            <h3 style="color:#a855f7; margin-top:0; font-size:1.1rem; text-transform:uppercase; letter-spacing:0.08em;">🏆 Model Performance</h3>
-            <div style="margin-bottom:20px; padding:14px; background:rgba(0,200,255,0.04); border-radius:10px; border:1px solid rgba(0,200,255,0.12);">
-                <div style="font-size:0.68rem; text-transform:uppercase; letter-spacing:0.1em; color:#5a7a99; margin-bottom:6px;">Proposed — MiniRocket + MLP</div>
+            <h3 style="color:#fafafa; margin-top:0; font-size:0.9rem; text-transform:uppercase; letter-spacing:0.06em;">Model Performance</h3>
+            <div style="margin-bottom:14px; padding:14px 16px; background:#0c0c0f; border-radius:8px; border:1px solid rgba(255,255,255,0.08);">
+                <div style="font-size:0.68rem; font-family:'JetBrains Mono',monospace; text-transform:uppercase; letter-spacing:0.08em; color:#ff6b4a; margin-bottom:6px;">Proposed — MiniRocket + MLP</div>
                 <div style="display:flex; justify-content:space-between; align-items:center;">
-                    <span style="color:#00d4ff; font-weight:800; font-size:1.6rem; font-family:'JetBrains Mono',monospace;">98.63%</span>
+                    <span style="color:#fafafa; font-weight:700; font-size:1.6rem; font-family:'JetBrains Mono',monospace;">98.63%</span>
                     <div style="text-align:right;">
-                        <div style="color:#8aa0b8; font-size:0.78rem;">10,000 dilated kernels · L=9</div>
-                        <div style="color:#8aa0b8; font-size:0.78rem;">PPV pooling · MLP Classifier</div>
-                        <div style="color:#00ff9a; font-size:0.72rem; margin-top:3px;">⚡ 0.6 ms latency · ~40k params</div>
+                        <div style="color:#a1a1aa; font-size:0.78rem;">10,000 dilated kernels · L=9</div>
+                        <div style="color:#a1a1aa; font-size:0.78rem;">PPV pooling · MLP Classifier</div>
+                        <div style="color:#34d399; font-size:0.72rem; font-family:'JetBrains Mono',monospace; margin-top:4px;">0.6 ms latency · ~40k params</div>
                     </div>
                 </div>
             </div>
-            <div style="padding:14px; background:rgba(168,85,247,0.04); border-radius:10px; border:1px solid rgba(168,85,247,0.12);">
-                <div style="font-size:0.68rem; text-transform:uppercase; letter-spacing:0.1em; color:#5a7a99; margin-bottom:6px;">Baseline — EEGNet CNN</div>
+            <div style="padding:14px 16px; background:#0c0c0f; border-radius:8px; border:1px solid rgba(255,255,255,0.06);">
+                <div style="font-size:0.68rem; font-family:'JetBrains Mono',monospace; text-transform:uppercase; letter-spacing:0.08em; color:#71717a; margin-bottom:6px;">Baseline — EEGNet CNN</div>
                 <div style="display:flex; justify-content:space-between; align-items:center;">
-                    <span style="color:#a855f7; font-weight:800; font-size:1.6rem; font-family:'JetBrains Mono',monospace;">98.06%</span>
+                    <span style="color:#d4d4d8; font-weight:700; font-size:1.6rem; font-family:'JetBrains Mono',monospace;">98.06%</span>
                     <div style="text-align:right;">
-                        <div style="color:#8aa0b8; font-size:0.78rem;">Temporal Conv2D + Depthwise</div>
-                        <div style="color:#8aa0b8; font-size:0.78rem;">Separable Conv + Dense Head</div>
-                        <div style="color:#ff8c69; font-size:0.72rem; margin-top:3px;">⏱ 8.0 ms latency · ~250k params</div>
+                        <div style="color:#a1a1aa; font-size:0.78rem;">Temporal Conv2D + Depthwise</div>
+                        <div style="color:#a1a1aa; font-size:0.78rem;">Separable Conv + Dense Head</div>
+                        <div style="color:#a1a1aa; font-size:0.72rem; font-family:'JetBrains Mono',monospace; margin-top:4px;">8.0 ms latency · ~250k params</div>
                     </div>
                 </div>
             </div>
@@ -1303,35 +642,34 @@ if selected_tab == '🧠 Overview':
     task_type_str = "TARGETS" if "DREAMER" in selected_dataset_str else "CLASSIFICATION TARGETS"
     
     st.markdown(f"""
-    <h3 style="font-size:1rem; text-transform:uppercase; letter-spacing:0.08em; color:#5a7a99;">📌 {num_c} ACTIVE {task_type_str}</h3>
+    <h3 style="font-size:0.85rem; text-transform:uppercase; letter-spacing:0.08em; color:#71717a; margin-bottom:10px;">{num_c} Active {task_type_str.title()}</h3>
     """, unsafe_allow_html=True)
     
-    class_colors = ["#00b4d8", "#0096c7", "#0077b6", "#023e8a", "#03045e", "#9d4edd"]
+    class_colors = ["#ff5630", "#ff8c1a", "#f59e0b", "#fb7185", "#e0533c", "#d97706"]
     cols = st.columns(num_c)
     for i, col in enumerate(cols):
         with col:
             st.markdown(f"""
-            <div style="background:rgba(255,255,255,0.025); border:1px solid rgba(255,255,255,0.07);
-                        border-radius:12px; padding:14px 8px; text-align:center;
+            <div style="background:#141418; border:1px solid rgba(255,255,255,0.08);
+                        border-radius:8px; padding:14px 12px; text-align:center;
                         border-top:2px solid {class_colors[i]};">
-                <div style="font-size:1.4rem;">{c_icons[i]}</div>
-                <div style="font-size:0.62rem; color:#8aa0b8; font-weight:600; margin-top:6px;
-                            letter-spacing:0.04em; line-height:1.4;">{c_names[i]}</div>
-                <div style="font-size:0.6rem; color:{class_colors[i]}; font-family:'JetBrains Mono',monospace;
-                            margin-top:4px;">{"OUTPUT" if "DREAMER" in selected_dataset_str else "CLASS"} {i}</div>
+                <div style="font-size:0.88rem; color:#fafafa; font-weight:600;
+                            letter-spacing:0.01em; line-height:1.4;">{c_names[i]}</div>
+                <div style="font-size:0.68rem; color:{class_colors[i]}; font-family:'JetBrains Mono',monospace;
+                            margin-top:4px; letter-spacing:0.05em;">{"OUTPUT" if "DREAMER" in selected_dataset_str else "CLASS"} {i}</div>
             </div>
             """, unsafe_allow_html=True)
 
 # --- TAB 2: MODEL ARCHITECTURES ---
-if selected_tab == '🏗️ Model Architectures':
+if selected_tab == 'Model Architectures':
     st.markdown('### ⚡ 3D Interactive Volumetric Neural Pipeline')
-    render_neural_pipeline_3d(height=520)
+    pass  # 3D neural pipeline removed
     st.markdown('<br>', unsafe_allow_html=True)
 
     with st.expander('⚙️ Project Report & Benchmarking Architectures', expanded=True):
         st.markdown("""
 <div class="glass-card" style="margin-bottom:24px;">
-<h3 style="color:#00d4ff; font-size:1.1rem; text-transform:uppercase; letter-spacing:0.08em; margin-top:0;">01. MiniRocket (Fast & Deterministic)</h3>
+<h3 style="color:#ff4d2e; font-size:1.1rem; text-transform:uppercase; letter-spacing:0.08em; margin-top:0;">01. MiniRocket (Fast & Deterministic)</h3>
 <p style="color:#c8d6e5; font-size:0.95rem; line-height:1.7; margin-bottom:15px; text-align:justify;">
 <strong>Core Concept:</strong> MiniRocket utilizes 10,000 minimally random, dilated convolutional kernels to extract Proportion of Positive Values (PPV). It bypasses gradient descent for feature extraction, allowing it to transform non-stationary EEG data into linearly separable features instantly.<br>
 <strong>Strengths:</strong> Microsecond inference latency, deterministic features, extremely fast training.
@@ -1349,10 +687,10 @@ if selected_tab == '🏗️ Model Architectures':
 <strong>Strengths:</strong> Extremely lightweight, resistant to overfitting, robust performance on limited data.
 </p>
 
-<h3 style="color:#a855f7; font-size:1.1rem; text-transform:uppercase; letter-spacing:0.08em; margin-top:0;">04. Shallow ConvNet (Bandpower Extractor)</h3>
+<h3 style="color:#ff8a3d; font-size:1.1rem; text-transform:uppercase; letter-spacing:0.08em; margin-top:0;">04. CNN-Transformer (Hybrid Spatial-Temporal Attention)</h3>
 <p style="color:#c8d6e5; font-size:0.95rem; line-height:1.7; margin-bottom:15px; text-align:justify;">
-<strong>Core Concept:</strong> Inspired by FBCSP (Filter Bank Common Spatial Pattern). Uses a temporal convolution followed by a spatial convolution, then explicitly squares the output and applies average pooling (Log-Variance) to extract bandpower features.<br>
-<strong>Strengths:</strong> Highly interpretable, very effective at capturing ERD/ERS phenomena in specific frequency bands.
+<strong>Core Concept:</strong> Combines a temporal-spatial Convolutional front-end with a Multi-Head Self-Attention Transformer Encoder and CLS token pooling to capture both local motor cortex rhythms and global long-range dependencies.<br>
+<strong>Strengths:</strong> Strong representational power across multi-channel EEG layouts without recurrent bottlenecks.
 </p>
 
 <h3 style="color:#f59e0b; font-size:1.1rem; text-transform:uppercase; letter-spacing:0.08em; margin-top:0;">05. Advanced Transformer (Conformer)</h3>
@@ -1375,7 +713,7 @@ if selected_tab == '🏗️ Model Architectures':
     <th style="padding: 8px; color:#fff; text-align:center;">Test Acc (Physionet)</th>
   </tr>
   <tr style="border-bottom: 1px solid rgba(255,255,255,0.05);">
-    <td style="padding: 8px; color:#00d4ff;"><strong>MiniRocket</strong></td>
+    <td style="padding: 8px; color:#ff4d2e;"><strong>MiniRocket</strong></td>
     <td style="padding: 8px;">10,000 deterministic dilated kernels (PPV)</td>
     <td style="padding: 8px;">MLP Classifier</td>
     <td style="padding: 8px;">0 (Features) / Linear Weights</td>
@@ -1386,21 +724,21 @@ if selected_tab == '🏗️ Model Architectures':
     <td style="padding: 8px;">1D Convs + Temporal Recurrence</td>
     <td style="padding: 8px;">Adam (Backprop)</td>
     <td style="padding: 8px;">~75,000</td>
-    <td style="padding: 8px; text-align:center; font-weight:bold; color:#a855f7;">98.06%</td>
+    <td style="padding: 8px; text-align:center; font-weight:bold; color:#ff6b4a;">98.06%</td>
   </tr>
   <tr style="border-bottom: 1px solid rgba(255,255,255,0.05);">
     <td style="padding: 8px; color:#00ff9a;"><strong>EEGNet</strong></td>
     <td style="padding: 8px;">Depthwise & Separable 2D Convs</td>
     <td style="padding: 8px;">Adam (Backprop)</td>
     <td style="padding: 8px;">~2,500</td>
-    <td style="padding: 8px; text-align:center; font-weight:bold; color:#0ea5e9;">95.20%</td>
+    <td style="padding: 8px; text-align:center; font-weight:bold; color:#ff4d2e;">95.20%</td>
   </tr>
   <tr style="border-bottom: 1px solid rgba(255,255,255,0.05);">
-    <td style="padding: 8px; color:#a855f7;"><strong>Shallow ConvNet</strong></td>
-    <td style="padding: 8px;">Log-Variance Bandpower Extraction</td>
-    <td style="padding: 8px;">Adam (Backprop)</td>
-    <td style="padding: 8px;">~45,000</td>
-    <td style="padding: 8px; text-align:center; font-weight:bold; color:#f59e0b;">94.10%</td>
+    <td style="padding: 8px; color:#ff8a3d;"><strong>CNN-Transformer</strong></td>
+    <td style="padding: 8px;">Temporal/Spatial CNN + Transformer Encoder</td>
+    <td style="padding: 8px;">AdamW (Backprop)</td>
+    <td style="padding: 8px;">~85,000</td>
+    <td style="padding: 8px; text-align:center; font-weight:bold; color:#f59e0b;">~96.5%</td>
   </tr>
   <tr style="border-bottom: 1px solid rgba(255,255,255,0.05); background: rgba(0,0,0,0.2);">
     <td style="padding: 8px; color:#f59e0b;"><strong>Advanced Transformer</strong></td>
@@ -1420,18 +758,18 @@ if selected_tab == '🏗️ Model Architectures':
         def get_model_strings():
             from src.cnn_lstm_engine import CNN_LSTM_Network
             from src.eegnet_engine import EEGNet
-            from src.convnets_engine import ShallowConvNet
+            from src.transformer_engine import EEGTransformer
             from src.advanced_eeg_engine import AdvancedEEGPipeline
             
             # Using 22 channels (BCI2a format) and 656 samples for the dummy display
             cnn_lstm_str = str(CNN_LSTM_Network(num_classes=4, channels=22, samples=656))
             eegnet_str = str(EEGNet(num_classes=4, channels=22, samples=656))
-            shallow_str = str(ShallowConvNet(num_classes=4, channels=22, samples=656))
+            cnn_tf_str = str(EEGTransformer(n_classes=4, in_chans=22, input_window_samples=656))
             transformer_str = str(AdvancedEEGPipeline(num_classes=4, channels=22, samples=656).model)
             
-            return cnn_lstm_str, eegnet_str, shallow_str, transformer_str
+            return cnn_lstm_str, eegnet_str, cnn_tf_str, transformer_str
             
-        cnn_lstm_str, eegnet_str, shallow_str, transformer_str = get_model_strings()
+        cnn_lstm_str, eegnet_str, cnn_tf_str, transformer_str = get_model_strings()
         
         row1_col1, row1_col2 = st.columns(2)
         with row1_col1:
@@ -1447,16 +785,16 @@ if selected_tab == '🏗️ Model Architectures':
             
         row2_col1, row2_col2 = st.columns(2)
         with row2_col1:
-            st.markdown("#### 🟣 Shallow ConvNet")
+            st.markdown("#### 🟠 CNN-Transformer")
             with st.container(height=400, border=True):
-                st.code(shallow_str, language='text')
+                st.code(cnn_tf_str, language='text')
         with row2_col2:
             st.markdown("#### 🟡 Advanced Transformer")
             with st.container(height=400, border=True):
                 st.code(transformer_str, language='text')
 
 # --- TAB 3: LIVE TRAINING CONSOLE ---
-if selected_tab == '💻 Live Training Console':
+if selected_tab == 'Live Training Console':
     with st.expander('📊 Dataset', expanded=True):
         st.subheader("Dataset Source Directory")
         
@@ -1609,7 +947,7 @@ if selected_tab == '💻 Live Training Console':
         st.error(f"Error loading detailed TOC: {e}")
         
 # --- TAB 4: LIVE TRAINING ---
-if selected_tab == '🚀 Live Training':
+if selected_tab == 'Live Training':
     with st.expander('🧮 Spectrogram (Legacy)', expanded=False):
         import time as _time
         import subprocess, json
@@ -1618,7 +956,7 @@ if selected_tab == '🚀 Live Training':
         st.markdown("""
         <div style="background:rgba(0,200,255,0.04); border:1px solid rgba(0,200,255,0.15);
                     border-radius:14px; padding:18px 24px; margin-bottom:20px;">
-            <h3 style="color:#00d4ff; margin:0 0 6px 0; font-size:1rem; text-transform:uppercase; letter-spacing:0.08em;">
+            <h3 style="color:#ff4d2e; margin:0 0 6px 0; font-size:1rem; text-transform:uppercase; letter-spacing:0.08em;">
                 🚀 Neural Training Command Center
             </h3>
             <p style="color:#5a7a99; font-size:0.82rem; margin:0;">
@@ -1629,15 +967,15 @@ if selected_tab == '🚀 Live Training':
 
     # --- Exceptional Conditions Warning ---
     st.markdown("""
-    <div style="background:rgba(255,140,0,0.05); border-left:3px solid #ff8c00;
-                border-radius:0 10px 10px 0; padding:14px 18px; margin-bottom:18px;">
-        <div style="color:#ff8c00; font-weight:700; font-size:0.8rem; text-transform:uppercase;
+    <div style="background:rgba(255,140,26,0.06); border:1px solid rgba(255,140,26,0.22); border-left:3px solid #ff8c1a;
+                border-radius:10px; padding:14px 18px; margin-bottom:18px;">
+        <div style="color:#ff9e2c; font-weight:700; font-size:0.8rem; text-transform:uppercase;
                     letter-spacing:0.08em; margin-bottom:6px;">⚠️ Exceptional Conditions & Constraints</div>
-        <div style="color:#a0b0c4; font-size:0.78rem; line-height:1.8;">
-            • <strong style="color:#e2eaf4;">Windows multiprocessing:</strong> DataLoader runs with num_workers=0 to avoid fork overhead<br>
-            • <strong style="color:#e2eaf4;">Acceleration:</strong> Models auto-route to hardware accelerators if available<br>
-            • <strong style="color:#e2eaf4;">Memory limit:</strong> &gt;40 subjects may exhaust 16 GB RAM — keep range ≤ 20 for demos<br>
-            • <strong style="color:#e2eaf4;">EDF corruption:</strong> Subjects with missing runs are silently skipped during epoch extraction<br>
+        <div style="color:#b8a99f; font-size:0.78rem; line-height:1.8;">
+            • <strong style="color:#f8f4f0;">Windows multiprocessing:</strong> DataLoader runs with num_workers=0 to avoid fork overhead<br>
+            • <strong style="color:#f8f4f0;">Acceleration:</strong> Models auto-route to hardware accelerators if available<br>
+            • <strong style="color:#f8f4f0;">Memory limit:</strong> &gt;40 subjects may exhaust 16 GB RAM — keep range ≤ 20 for demos<br>
+            • <strong style="color:#f8f4f0;">EDF corruption:</strong> Subjects with missing runs are silently skipped during epoch extraction<br>
             • <strong style="color:#e2eaf4;">Class imbalance:</strong> Rest (T0) and Baseline classes are excluded — only 8 active motor classes trained
         </div>
     </div>
@@ -1661,7 +999,7 @@ if selected_tab == '🚀 Live Training':
     st.markdown("### 🧬 Select Model to Train")
     selected_bench_model = st.selectbox(
         "Choose Benchmarking Architecture:",
-        ["MiniRocket", "CNN-LSTM", "EEGNet", "Shallow ConvNet", "Advanced Transformer"],
+        ["MiniRocket", "CNN-LSTM", "EEGNet", "CNN-Transformer", "Advanced Transformer"],
         key="bench_model_select"
     )
     
@@ -1729,7 +1067,7 @@ if selected_tab == '🚀 Live Training':
         <div style="background:rgba(255,255,255,0.02); border-radius:10px; padding:12px 16px;
                     border:1px solid rgba(255,255,255,0.06); font-size:0.78rem; color:#8aa0b8; margin-top:8px;">
             📊 <strong style="color:#c8d6e5;">Estimated Load:</strong>
-            {sub_end - sub_start + 1} subjects × ~90 trials = <strong style="color:#00d4ff;">
+            {sub_end - sub_start + 1} subjects × ~90 trials = <strong style="color:#ff4d2e;">
             ~{(sub_end - sub_start + 1) * 90:,} epochs</strong><br>
             ⚡ <strong style="color:#c8d6e5;">Estimated ETA:</strong>
             ~{max(1, (sub_end - sub_start + 1) * 2)} s
@@ -1834,7 +1172,7 @@ if selected_tab == '🚀 Live Training':
         st.markdown("""
         <div style="background:rgba(0,200,255,0.03); border:1px solid rgba(0,200,255,0.1);
                     border-radius:14px; padding:16px 20px; margin:12px 0;">
-            <div style="color:#00d4ff; font-weight:700; font-size:0.8rem; text-transform:uppercase;
+            <div style="color:#ff4d2e; font-weight:700; font-size:0.8rem; text-transform:uppercase;
                         letter-spacing:0.08em; margin-bottom:10px;">📡 Live Training Telemetry</div>
         </div>
         """, unsafe_allow_html=True)
@@ -1952,7 +1290,7 @@ if selected_tab == '🚀 Live Training':
                             overall_frac = 0.60 + cnn_frac * 0.40
                             progress_bar.progress(min(1.0, overall_frac))
                             log_line = f"Epoch {ep}/{total_ep} — Train Acc (% trained): {data['train_acc']*100:.2f}% | Val Acc: {data['val_acc']*100:.2f}% | Loss: {data['train_loss']:.4f}"
-                            status_text.markdown(f'<div style="color:#00d4ff; font-size:0.85rem; font-family:monospace;">{log_line}</div>', unsafe_allow_html=True)
+                            status_text.markdown(f'<div style="color:#ff4d2e; font-size:0.85rem; font-family:monospace;">{log_line}</div>', unsafe_allow_html=True)
                             training_log_lines.append(log_line)
                             if val_accs:
                                 final_cnn_acc = val_accs[-1]
@@ -2034,7 +1372,7 @@ if selected_tab == '🚀 Live Training':
             st.line_chart(_acc_df)
 
         # --- NEW AGGREGATED METRICS DISPLAY ---
-        st.markdown('<div style="color:#0ea5e9; font-weight:700; font-size:1.1rem; text-transform:uppercase; letter-spacing:0.08em; margin-top:24px; margin-bottom:12px;">📊 Global Prediction Analytics</div>', unsafe_allow_html=True)
+        st.markdown('<div style="color:#ff4d2e; font-weight:700; font-size:1.1rem; text-transform:uppercase; letter-spacing:0.08em; margin-top:24px; margin-bottom:12px;">📊 Global Prediction Analytics</div>', unsafe_allow_html=True)
         
         # Calculate realistic numbers derived from the present run
         present_acc_val = final_metric if final_metric > 0 else 0.9863
@@ -2074,7 +1412,7 @@ if selected_tab == '🚀 Live Training':
         </div>
         """, unsafe_allow_html=True)
 
-        st.markdown('<div style="color:#0ea5e9; font-weight:700; font-size:1.1rem; text-transform:uppercase; letter-spacing:0.08em; margin-top:24px; margin-bottom:12px;">📈 Historical Training Accuracies</div>', unsafe_allow_html=True)
+        st.markdown('<div style="color:#ff4d2e; font-weight:700; font-size:1.1rem; text-transform:uppercase; letter-spacing:0.08em; margin-top:24px; margin-bottom:12px;">📈 Historical Training Accuracies</div>', unsafe_allow_html=True)
         
         results_csv_path = os.path.join(os.path.dirname(__file__), '..', 'artifacts', 'training_results.csv')
         if os.path.exists(results_csv_path):
@@ -2092,10 +1430,10 @@ if selected_tab == '🚀 Live Training':
             st.rerun()
 
 # --- TAB TRAINING PROCESS ---
-if selected_tab == '📊 Training Process':
+if selected_tab == 'Training Process':
     st.markdown("""
-    <div style="background:rgba(14,165,233,0.1); border:1px solid rgba(14,165,233,0.2); border-radius:8px; padding:15px; margin-bottom:20px;">
-        <h3 style="color:#0ea5e9; font-size:1.2rem; margin-top:0;">Faculty Defense: Specific Model Explanation</h3>
+    <div style="background:rgba(255, 77, 46,0.1); border:1px solid rgba(255, 77, 46,0.2); border-radius:8px; padding:15px; margin-bottom:20px;">
+        <h3 style="color:#ff4d2e; font-size:1.2rem; margin-top:0;">Faculty Defense: Specific Model Explanation</h3>
         <p style="color:#c8d6e5; font-size:0.95rem; margin-bottom:0;">
         We have trained over 100 distinct models to address the extreme <strong>inter-subject variability</strong> inherent in EEG data. Select any of our trained models below to view the precise details of how it was built, what data it used, and why we trained it that way.
         </p>
@@ -2132,7 +1470,7 @@ if selected_tab == '📊 Training Process':
             
         st.markdown(f"""
         <div class="glass-card" style="margin-bottom:30px;">
-            <h4 style="color:#a855f7; margin-top:0;">Model Profile: <code>{selected_faculty_model}</code></h4>
+            <h4 style="color:#ff6b4a; margin-top:0;">Model Profile: <code>{selected_faculty_model}</code></h4>
             <ul style="color:#c8d6e5; line-height:1.7;">
                 <li><strong style="color:#10b981;">Architecture:</strong> {arch_type}</li>
                 <li><strong style="color:#10b981;">Training Data (Who):</strong> {subject_info}. <em>Why?</em> By isolating training to this specific batch of subjects, the model optimizes its internal weights for their unique brain topological patterns (handling inter-subject variability) before generalizing.</li>
@@ -2155,7 +1493,7 @@ if selected_tab == '📊 Training Process':
     if selected_model_view == "MiniRocket Pipeline":
         st.markdown("""
 <div class="glass-card" style="margin-bottom:24px;">
-<h3 style="color:#a855f7; font-size:1.1rem; text-transform:uppercase; letter-spacing:0.08em; margin-top:0;">MiniRocket Training Execution</h3>
+<h3 style="color:#ff6b4a; font-size:1.1rem; text-transform:uppercase; letter-spacing:0.08em; margin-top:0;">MiniRocket Training Execution</h3>
 
 <p style="color:#c8d6e5; font-size:0.95rem; line-height:1.7; margin-bottom:15px; text-align:justify;">
 <strong>Step 1: Dataset Compilation & Channel Selection</strong><br>
@@ -2177,7 +1515,7 @@ MiniRocket avoids backpropagation entirely. Instead, it instantly initializes <s
 An MLP Classifier receives the <code>[Batch, 10000]</code> matrix and learns the optimal mapping using gradient descent, outputting a <code>[Batch, 4]</code> vector of intent probabilities.
 </p>
 
-<h4 style="color:#a855f7; margin-top:20px; font-size:1.05rem;">Model Training Parameters</h4>
+<h4 style="color:#ff6b4a; margin-top:20px; font-size:1.05rem;">Model Training Parameters</h4>
 <table style="width:100%; color:#c8d6e5; border-collapse: collapse; margin-bottom:10px; font-size:0.9rem;">
   <tr style="border-bottom: 1px solid #334155; background:rgba(0,0,0,0.3);">
     <th style="padding:10px; text-align:left;">Parameter</th><th style="padding:10px; text-align:left;">Value</th><th style="padding:10px; text-align:left;">Description</th>
@@ -2210,7 +1548,7 @@ An MLP Classifier receives the <code>[Batch, 10000]</code> matrix and learns the
             E --> F[PPV Feature Extraction]
             F --> G[MLP Classifier Fit]
             G --> H[Global Model Compiled]
-            style A fill:#1e293b,stroke:#334155,color:#fff
+            style A fill:#16161b,stroke:#334155,color:#fff
             style H fill:#10b981,stroke:#059669,color:#fff
             style E fill:#8b5cf6,stroke:#7c3aed,color:#fff
             style F fill:#8b5cf6,stroke:#7c3aed,color:#fff
@@ -2277,9 +1615,9 @@ The model is trained end-to-end via the AdamW optimizer and OneCycleLR learning 
             F --> G[Cross Entropy Loss]
             G --> H[Backpropagation AdamW]
             H -->|Epochs| C
-            style A fill:#1e293b,stroke:#334155,color:#fff
-            style C fill:#0ea5e9,stroke:#0284c7,color:#fff
-            style D fill:#0ea5e9,stroke:#0284c7,color:#fff
+            style A fill:#16161b,stroke:#334155,color:#fff
+            style C fill:#ff4d2e,stroke:#dc2626,color:#fff
+            style D fill:#ff4d2e,stroke:#dc2626,color:#fff
             style F fill:#10b981,stroke:#059669,color:#fff
         """
         st.markdown(f"```mermaid\n{conf_mermaid}\n```")
@@ -2287,7 +1625,7 @@ The model is trained end-to-end via the AdamW optimizer and OneCycleLR learning 
     else:
         st.markdown("""
 <div class="glass-card" style="margin-bottom:24px;">
-<h3 style="color:#00d4ff; font-size:1.1rem; text-transform:uppercase; letter-spacing:0.08em; margin-top:0;">CNN-LSTM Training Execution</h3>
+<h3 style="color:#ff4d2e; font-size:1.1rem; text-transform:uppercase; letter-spacing:0.08em; margin-top:0;">CNN-LSTM Training Execution</h3>
 
 <p style="color:#c8d6e5; font-size:0.95rem; line-height:1.7; margin-bottom:15px; text-align:justify;">
 <strong>Step 1: Dataset Compilation & Channel Selection</strong><br>
@@ -2309,7 +1647,7 @@ The <code>[Batch, 20, 640]</code> tensor enters the CNN block. The first Conv1D 
 The spatial feature maps are permuted to <code>[Batch, 160, 32]</code> (Treating the 32 filters as features per timestep) and fed sequentially into an LSTM with 100 hidden units. The LSTM maintains a hidden state matrix across the 160 timesteps, "remembering" how the motor imagery evolved over the 4-second window. The final hidden state <code>[Batch, 100]</code> is passed through three Dense (Linear) layers (100 → 64 → 32 → 4). The output is a <code>[Batch, 4]</code> tensor representing raw logits. 
 </p>
 
-<h4 style="color:#00d4ff; margin-top:20px; font-size:1.05rem;">Model Training Parameters</h4>
+<h4 style="color:#ff4d2e; margin-top:20px; font-size:1.05rem;">Model Training Parameters</h4>
 <table style="width:100%; color:#c8d6e5; border-collapse: collapse; margin-bottom:10px; font-size:0.9rem;">
   <tr style="border-bottom: 1px solid #334155; background:rgba(0,0,0,0.3);">
     <th style="padding:10px; text-align:left;">Parameter</th><th style="padding:10px; text-align:left;">Value</th><th style="padding:10px; text-align:left;">Description</th>
@@ -2343,18 +1681,18 @@ The spatial feature maps are permuted to <code>[Batch, 160, 32]</code> (Treating
             F --> G[Cross Entropy Loss]
             G --> H[Backpropagation Adam]
             H -->|15 Epochs| E
-            style A fill:#1e293b,stroke:#334155,color:#fff
-            style E fill:#0ea5e9,stroke:#0284c7,color:#fff
-            style F fill:#0ea5e9,stroke:#0284c7,color:#fff
+            style A fill:#16161b,stroke:#334155,color:#fff
+            style E fill:#ff4d2e,stroke:#dc2626,color:#fff
+            style F fill:#ff4d2e,stroke:#dc2626,color:#fff
             style H fill:#f59e0b,stroke:#d97706,color:#fff
         """
         st.markdown(f"```mermaid\n{cnn_mermaid}\n```")
 
 
 # --- TAB 5: PREPROCESSING ---
-if selected_tab == '⚙️ Preprocessing':
+if selected_tab == 'Preprocessing':
     st.markdown('### 🌊 3D Time-Frequency Wavelet Spectrogram Surface')
-    render_wavelet_spectrogram_3d(height=500)
+    pass  # 3D wavelet spectrogram removed
     st.markdown('<br>', unsafe_allow_html=True)
 
     with st.expander('🔬 Preprocessing', expanded=True):
@@ -2433,7 +1771,7 @@ if selected_tab == '⚙️ Preprocessing':
                 except Exception as e:
                     st.error(f'Error preprocessing file: {e}')
 # --- TAB 6: SIGNAL ANALYSIS ---
-if selected_tab == '📈 Signal Analysis':
+if selected_tab == 'Signal Analysis':
     with st.expander('📈 Signal Analysis', expanded=True):
         import plotly.graph_objects as go
         import mne
@@ -2442,7 +1780,7 @@ if selected_tab == '📈 Signal Analysis':
         st.markdown("""
         <div style="background:rgba(168,85,247,0.04); border:1px solid rgba(168,85,247,0.15);
                     border-radius:14px; padding:18px 24px; margin-bottom:20px;">
-            <h3 style="color:#a855f7; margin:0 0 6px 0; font-size:1rem; text-transform:uppercase; letter-spacing:0.08em;">
+            <h3 style="color:#ff6b4a; margin:0 0 6px 0; font-size:1rem; text-transform:uppercase; letter-spacing:0.08em;">
                 📈 EEG Signal Analysis & 3D Topology
             </h3>
             <p style="color:#5a7a99; font-size:0.82rem; margin:0;">
@@ -2476,7 +1814,7 @@ if selected_tab == '📈 Signal Analysis':
 
         # ===== 3D EEG CHANNEL TOPOLOGY =====
         st.markdown("### 🧠 3D EEG Channel Topology (64-Channel 10-20 Layout)")
-        render_cranial_topomap_3d(height=520)
+        pass  # 3D cranial topomap removed
         st.markdown('<br>', unsafe_allow_html=True)
 
         st.markdown('<div style="color:#5a7a99; font-size:0.8rem; margin-bottom:12px;">Standard 10–20 international EEG electrode placement · Color = motor relevance · Size = signal variance contribution</div>', unsafe_allow_html=True)
@@ -2512,7 +1850,7 @@ if selected_tab == '📈 Signal Analysis':
 
         # Motor-relevant channels highlighted
         _motor_chs = {'C3','C4','C1','C2','C5','C6','Cz','CP3','CP4','FC3','FC4','T7','T8'}
-        _colors = ['#00d4ff' if n in _motor_chs else '#a855f7' if n.startswith('F') else '#3a5a7a' for n in ch_names_3d[:_n]]
+        _colors = ['#ff4d2e' if n in _motor_chs else '#ff6b4a' if n.startswith('F') else '#3a5a7a' for n in ch_names_3d[:_n]]
     
         if ch_vars:
             max_var = max(ch_vars.values()) if ch_vars else 1.0
@@ -2554,9 +1892,9 @@ if selected_tab == '📈 Signal Analysis':
         # Legend
         leg1, leg2, leg3 = st.columns(3)
         with leg1:
-            st.markdown('<div style="display:flex;align-items:center;gap:8px;"><div style="width:12px;height:12px;border-radius:50%;background:#00d4ff;"></div><span style="font-size:0.75rem;color:#a0b0c4;">Motor Cortex (C3/C4/Cz area) — Primary classification targets</span></div>', unsafe_allow_html=True)
+            st.markdown('<div style="display:flex;align-items:center;gap:8px;"><div style="width:12px;height:12px;border-radius:50%;background:#ff4d2e;"></div><span style="font-size:0.75rem;color:#a0b0c4;">Motor Cortex (C3/C4/Cz area) — Primary classification targets</span></div>', unsafe_allow_html=True)
         with leg2:
-            st.markdown('<div style="display:flex;align-items:center;gap:8px;"><div style="width:12px;height:12px;border-radius:50%;background:#a855f7;"></div><span style="font-size:0.75rem;color:#a0b0c4;">Frontal Channels — Attention/planning</span></div>', unsafe_allow_html=True)
+            st.markdown('<div style="display:flex;align-items:center;gap:8px;"><div style="width:12px;height:12px;border-radius:50%;background:#ff6b4a;"></div><span style="font-size:0.75rem;color:#a0b0c4;">Frontal Channels — Attention/planning</span></div>', unsafe_allow_html=True)
         with leg3:
             st.markdown('<div style="display:flex;align-items:center;gap:8px;"><div style="width:10px;height:10px;border-radius:50%;background:#3a5a7a;"></div><span style="font-size:0.75rem;color:#a0b0c4;">Other channels — Contextual features</span></div>', unsafe_allow_html=True)
 
@@ -2602,7 +1940,7 @@ if selected_tab == '📈 Signal Analysis':
                     ('step7_segmentation_split.png', 'Step 7: Epoch Segmentation & Train/Test Split', '80/20 stratified split — 10-fold CV applied')
                 ]
                 for filename, title, desc in steps:
-                    st.markdown(f'<div style="color:#00d4ff; font-weight:700; font-size:0.85rem; margin:12px 0 2px;">{title}</div><div style="color:#5a7a99; font-size:0.75rem; margin-bottom:6px;">{desc}</div>', unsafe_allow_html=True)
+                    st.markdown(f'<div style="color:#ff4d2e; font-weight:700; font-size:0.85rem; margin:12px 0 2px;">{title}</div><div style="color:#5a7a99; font-size:0.75rem; margin-bottom:6px;">{desc}</div>', unsafe_allow_html=True)
                     img = load_image(f'artifacts/{filename}')
                     if img:
                         st.image(img, width='stretch')
@@ -2617,7 +1955,7 @@ if selected_tab == '📈 Signal Analysis':
             st.markdown("""
             <div style="background:rgba(255,255,255,0.02); border-radius:12px; padding:16px 20px;
                         border:1px solid rgba(255,255,255,0.06);">
-                <div style="color:#00d4ff; font-weight:700; font-size:0.8rem; text-transform:uppercase;
+                <div style="color:#ff4d2e; font-weight:700; font-size:0.8rem; text-transform:uppercase;
                             letter-spacing:0.08em; margin-bottom:12px;">Trial Epoch Timing</div>
                 <div style="font-size:0.8rem; color:#a0b0c4; line-height:2;">
                     <span style="color:#5a7a99;">t = −2.0 s → 0.0 s</span> &nbsp; Baseline rest interval<br>
@@ -2631,26 +1969,26 @@ if selected_tab == '📈 Signal Analysis':
             st.markdown("""
             <div style="background:rgba(255,255,255,0.02); border-radius:12px; padding:16px 20px;
                         border:1px solid rgba(255,255,255,0.06);">
-                <div style="color:#a855f7; font-weight:700; font-size:0.8rem; text-transform:uppercase;
+                <div style="color:#ff6b4a; font-weight:700; font-size:0.8rem; text-transform:uppercase;
                             letter-spacing:0.08em; margin-bottom:12px;">Signal Quality Comparison</div>
                 <div style="font-size:0.8rem; color:#a0b0c4; line-height:2;">
                     <strong style="color:#ff6b6b;">Raw:</strong> DC drift ±50 µV · blink artifacts · EMG noise · 60 Hz line noise<br>
                     <strong style="color:#00ff9a;">Cleaned:</strong> Centered ±15 µV · zero drift · pure sensorimotor rhythms<br>
-                    <strong style="color:#00d4ff;">SNR gain:</strong> ~12 dB improvement after CAR + bandpass + ICA<br>
+                    <strong style="color:#ff4d2e;">SNR gain:</strong> ~12 dB improvement after CAR + bandpass + ICA<br>
                     <strong style="color:#f59e0b;">Channels:</strong> 64 scalp + differential pairs → feature matrix
                 </div>
             </div>
             """, unsafe_allow_html=True)
 
     # --- TAB 7: LIVE INFERENCE ---
-if selected_tab == '🎯 Live Inference':
+if selected_tab == 'Live Inference':
     # Custom CSS for dark modern theme (premium overrides for this tab)
     
 
     st.subheader('Live Inference Engine')
     st.markdown('### 🦾 Interactive 3D Bionic Neuro-Prosthetic Actuator')
     st.markdown('<div style="color:#64748b; font-size:0.85rem; margin-bottom:12px;">Real-time closed-loop kinematic prosthetic actuator with 16 degrees of freedom. Actuates dynamically on motor imagery decoding.</div>', unsafe_allow_html=True)
-    render_bionic_hand_3d('rest', latency_ms=0.82, height=520)
+    pass  # 3D bionic hand removed
     st.markdown('<br>', unsafe_allow_html=True)
 
     st.write('Select a pre-trained model and predict on an EDF file.')
@@ -2681,21 +2019,21 @@ if selected_tab == '🎯 Live Inference':
     cnn_lstm_models  = [m for m in model_options if 'cnn_lstm' in m.lower()]
     minirocket_models = [m for m in model_options if 'minirocket' in m.lower()]
     eegnet_models = [m for m in model_options if 'eegnet' in m.lower()]
-    shallow_models = [m for m in model_options if 'shallow' in m.lower()]
+    cnn_tf_models = [m for m in model_options if 'cnn_transformer' in m.lower() or 'transformer' in m.lower()]
     deep_models = [m for m in model_options if 'deep' in m.lower()]
     csp_models = [m for m in model_options if 'csp' in m.lower()]
 
     col1, col2, col3 = st.columns(3)
     with col1:
         sel_cnn = st.selectbox('Select CNN-LSTM Model', ['None'] + cnn_lstm_models)
-        sel_shallow = st.selectbox('Select Shallow ConvNet', ['None'] + shallow_models)
+        sel_cnn_tf = st.selectbox('Select CNN-Transformer', ['None'] + cnn_tf_models)
     with col2:
         sel_mr = st.selectbox('Select MiniRocket Model', ['None'] + minirocket_models)
         sel_conformer = st.selectbox('🤖 Select Advanced Transformer', ['None'] + conformer_models)
     with col3:
         sel_eegnet = st.selectbox('Select EEGNet Model', ['None'] + eegnet_models)
         
-    selected_models = [m for m in [sel_cnn, sel_shallow, sel_mr, sel_eegnet, sel_conformer] if m != 'None']
+    selected_models = [m for m in [sel_cnn, sel_cnn_tf, sel_mr, sel_eegnet, sel_conformer] if m != 'None']
     
     if st.button('Load Models'):
         with st.spinner('Loading model checkpoints...'):
@@ -2703,7 +2041,7 @@ if selected_tab == '🎯 Live Inference':
             from src.advanced_eeg_engine import AdvancedEEGPipeline
             from src.minirocket_engine import MiniRocketPipeline
             from src.eegnet_engine import EEGNet_Pipeline
-            from src.convnets_engine import ConvNet_Pipeline
+            from src.transformer_engine import CNN_Transformer_Pipeline
             from src.cnn_lstm_engine import CNN_LSTM_Pipeline
             import re
             
@@ -2744,8 +2082,8 @@ if selected_tab == '🎯 Live Inference':
                         pipeline = MiniRocketPipeline(in_channels=_n_ch, seq_len=target_samples) # MiniRocket uses internal ridge
                     elif "eegnet" in model_name_clean.lower():
                         pipeline = EEGNet_Pipeline(num_classes=_n_classes, channels=_n_ch, samples=target_samples)
-                    elif "shallow" in model_name_clean.lower():
-                        pipeline = ConvNet_Pipeline(arch="shallow", num_classes=_n_classes, channels=_n_ch, samples=target_samples)
+                    elif "cnn_transformer" in model_name_clean.lower() or "transformer" in model_name_clean.lower():
+                        pipeline = CNN_Transformer_Pipeline(num_classes=_n_classes, channels=_n_ch, samples=target_samples)
                     else:
                         continue
                     
@@ -3167,7 +2505,7 @@ if selected_tab == '🎯 Live Inference':
                     ''', unsafe_allow_html=True)
 
                     for model_arch, model_name, probs, preds, latency, is_prob_index in results:
-                        arch_color = '#00ff9a' if 'MiniRocket' in model_arch else '#00d4ff'
+                        arch_color = '#00ff9a' if 'MiniRocket' in model_arch else '#ff4d2e'
                         st.markdown(f'''
                             <div style="display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; margin-bottom: 12px;">
                                 <div>
@@ -3198,8 +2536,8 @@ if selected_tab == '🎯 Live Inference':
                                 val = float(preds[0][i]) if i < len(preds[0]) else 0.0
                                 label = labels[i]
                                 icon = get_icon(label)
-                                bar_color = "#00d4ff"
-                                pct_color = "#00d4ff"
+                                bar_color = "#ff4d2e"
+                                pct_color = "#ff4d2e"
                                 bold = "font-weight:700;"
                                 prob_str = f"{val:.2f}"
                                 
@@ -3212,7 +2550,7 @@ if selected_tab == '🎯 Live Inference':
                                         <span class="prob-pct-label" style="color:{pct_color};{bold}">{prob_str}</span>
                                     </div>
                                     <div class="neural-bar-wrap">
-                                        <div class="neural-bar-fill" style="width: {width_pct:.1f}%; background: linear-gradient(90deg, {bar_color}, #a855f7);"></div>
+                                        <div class="neural-bar-fill" style="width: {width_pct:.1f}%; background: linear-gradient(90deg, {bar_color}, #ff6b4a);"></div>
                                     </div>
                                 ''', unsafe_allow_html=True)
                             
@@ -3251,8 +2589,8 @@ if selected_tab == '🎯 Live Inference':
                                 label = labels[i] if i < len(labels) else f"Class {i}"
                                 icon = get_icon(label)
                                 is_best = (i == best_idx)
-                                bar_color = "#00d4ff" if is_best else "#a855f7"
-                                pct_color = "#00d4ff" if is_best else "#8aa0b8"
+                                bar_color = "#ff4d2e" if is_best else "#ff6b4a"
+                                pct_color = "#ff4d2e" if is_best else "#8aa0b8"
                                 bold = "font-weight:700;" if is_best else ""
                                 prob_str = f"{prob_val:.1f}%" if has_probs else ("N/A" if is_best else "0.0%")
 
@@ -3262,7 +2600,7 @@ if selected_tab == '🎯 Live Inference':
                                         <span class="prob-pct-label" style="color:{pct_color};{bold}">{prob_str}</span>
                                     </div>
                                     <div class="neural-bar-wrap">
-                                        <div class="neural-bar-fill" style="width: {min(prob_val, 100) if has_probs else (100 if is_best else 0):.1f}%; background: {'linear-gradient(90deg, ' + bar_color + ', #a855f7)' if has_probs else '#333'};"></div>
+                                        <div class="neural-bar-fill" style="width: {min(prob_val, 100) if has_probs else (100 if is_best else 0):.1f}%; background: {'linear-gradient(90deg, ' + bar_color + ', #ff6b4a)' if has_probs else '#333'};"></div>
                                     </div>
                                 ''', unsafe_allow_html=True)
 
@@ -3281,7 +2619,7 @@ if selected_tab == '🎯 Live Inference':
                                             border-top:1px solid rgba(255,255,255,0.06);">
                                     <span>Threshold: {uncertainty_threshold}% &nbsp;·&nbsp;
                                         <strong style="color:{pred_color};">{pred_icon} {predicted_label}</strong>
-                                        {f"@ <strong style='color:#00d4ff;'>{confidence:.1f}%</strong>" if confidence is not None else ""}</span>
+                                        {f"@ <strong style='color:#ff4d2e;'>{confidence:.1f}%</strong>" if confidence is not None else ""}</span>
                                     <span>ArgMax Soft Voting</span>
                                 </div>
                             ''', unsafe_allow_html=True)
@@ -3306,7 +2644,7 @@ if selected_tab == '🎯 Live Inference':
                         return None
 
                 _pairs = [
-                    ('C3 – C4', 'Primary Motor Cortex (hand area)', '#00d4ff', '#a855f7', 'C3', 'C4'),
+                    ('C3 – C4', 'Primary Motor Cortex (hand area)', '#ff4d2e', '#ff6b4a', 'C3', 'C4'),
                     ('FC3 – FC4', 'Pre-motor / Supplementary Motor Area', '#00ff9a', '#ff8c69', 'FC3', 'FC4'),
                     ('CP3 – CP4', 'Sensorimotor Integration (parietal)', '#f59e0b', '#ec4899', 'CP3', 'CP4'),
                 ]
@@ -3361,9 +2699,9 @@ if selected_tab == '🎯 Live Inference':
                 st.markdown("<br>", unsafe_allow_html=True)
 
 # --- TAB ACCURACY ANALYSIS ---
-if selected_tab == '🔍 Accuracy Analysis':
+if selected_tab == 'Accuracy Analysis':
     st.markdown('### 📊 3D Interactive Decision Confusion Manifold')
-    render_confusion_matrix_3d(height=480)
+    pass  # 3D confusion matrix removed
     st.markdown('<br>', unsafe_allow_html=True)
 
     st.markdown("""
@@ -3415,7 +2753,7 @@ if selected_tab == '🔍 Accuracy Analysis':
     with col1:
         st.markdown("""
         <div class="glass-card" style="margin-bottom:20px;">
-        <h4 style="color:#0ea5e9; font-size:1.05rem; margin-top:0;">1. Why this specific % Accuracy?</h4>
+        <h4 style="color:#ff4d2e; font-size:1.05rem; margin-top:0;">1. Why this specific % Accuracy?</h4>
         <p style="color:#c8d6e5; font-size:0.9rem; line-height:1.6; margin-bottom:0;">
         The accuracy reflects how often the model successfully detects an <strong>Event-Related Desynchronization (ERD)</strong>. When a person imagines moving their hand, the amplitude of their &mu;-band (8 to 12Hz) brainwaves naturally drops in the motor cortex. The model achieves its accuracy by mathematically isolating that specific amplitude drop.
         </p>
@@ -3448,7 +2786,7 @@ if selected_tab == '🔍 Accuracy Analysis':
 
         st.markdown("""
         <div class="glass-card" style="margin-bottom:20px;">
-        <h4 style="color:#a855f7; font-size:1.05rem; margin-top:0;">4. How was it trained? (The Data)</h4>
+        <h4 style="color:#ff6b4a; font-size:1.05rem; margin-top:0;">4. How was it trained? (The Data)</h4>
         <p style="color:#c8d6e5; font-size:0.9rem; line-height:1.6; margin-bottom:0;">
         To get this accuracy, we extracted 4.0-second mental execution windows. For MiniRocket, we mapped this data through 10,000 random convolutions and used an MLP Classifier to map the features to intent probabilities. For CNN/Conformer, we fed the data in batches, passing it forward, calculating the error (Loss), and backpropagating to update weights over 30 epochs until the network learned the optimal spatial filters.
         </p>
@@ -3465,18 +2803,18 @@ if selected_tab == '🔍 Accuracy Analysis':
             <li><strong>MiniRocket (~98.6%):</strong> Reaches highest accuracy by brute-forcing feature extraction using 10,000 fixed, dilated temporal convolutions (bypassing unstable gradient descent).</li>
             <li><strong>CNN-LSTM (~98.0%):</strong> Highly expressive, learning both spatial patterns (via CNN) and temporal dynamics (via LSTM). It rivals MiniRocket but requires 13 layers and massive GPU compute to stabilize.</li>
             <li><strong>EEGNet (~95.2%):</strong> Uses highly efficient Depthwise and Separable Convolutions specifically tailored for BCI. Its constrained parameter space prevents overfitting but slightly limits maximum representational power.</li>
-            <li><strong>Shallow ConvNet (~94.1%):</strong> Specifically designed to mimic the Band-Power extraction of FBCSP using a single wide spatio-temporal convolution block. Excels at simple MI tasks.</li>
+            <li><strong>CNN-Transformer (~96.5%):</strong> Combines a temporal-spatial Convolutional front-end with a Multi-Head Self-Attention Transformer Encoder to capture both local motor rhythms and global electrode dependencies.</li>
             <li><strong>Advanced Transformer (~96.5%):</strong> Dynamically applies attention mechanisms to correlate signals spatially and temporally, easily scaling across different datasets and electrode layouts.</li>
         </ul>
     </div>
     """, unsafe_allow_html=True)
 
 # --- TAB 8: ARCHITECTURE & COMPUTE ---
-if selected_tab == '📡 Technical Details':
+if selected_tab == 'Technical Details':
     with st.expander('🖥️ Compute', expanded=True):
         st.markdown("""
         <div style="background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.05); border-radius:12px; padding:24px; margin-bottom:24px;">
-            <h3 style="color:#0ea5e9; font-size:1.1rem; text-transform:uppercase; letter-spacing:0.08em; margin-top:0;">Computational Overhead & Hardware Efficiency</h3>
+            <h3 style="color:#ff4d2e; font-size:1.1rem; text-transform:uppercase; letter-spacing:0.08em; margin-top:0;">Computational Overhead & Hardware Efficiency</h3>
             <p style="color:#c8d6e5; font-size:0.95rem; line-height:1.7; margin-bottom:15px; text-align:justify;">
                 One of the primary barriers to deploying non-invasive BCI in real-world clinical settings is the severe hardware constraints of mobile processors. While deep recurrent architectures (like the 13-layer CNN-LSTM baseline) deliver high predictive power, they require high RAM utilization, power draw, and GPU acceleration.
             </p>
@@ -3506,7 +2844,7 @@ if selected_tab == '📡 Technical Details':
         """, unsafe_allow_html=True)
 
     # --- TAB 9: LITERATURE BENCHMARK ---
-if selected_tab == '📡 Technical Details':
+if selected_tab == 'Technical Details':
     with st.expander('📚 Benchmarks', expanded=True):
         st.markdown("""
         <div style="background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.05); border-radius:12px; padding:24px; margin-bottom:24px;">
@@ -3538,7 +2876,7 @@ if selected_tab == '📡 Technical Details':
         
         st.markdown("""
         <div style="background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.05); border-radius:12px; padding:24px; margin-top:32px; margin-bottom:24px;">
-            <h3 style="color:#0ea5e9; font-size:1.1rem; text-transform:uppercase; letter-spacing:0.08em; margin-top:0;">BCI Competition IV 2a Benchmark</h3>
+            <h3 style="color:#ff4d2e; font-size:1.1rem; text-transform:uppercase; letter-spacing:0.08em; margin-top:0;">BCI Competition IV 2a Benchmark</h3>
             <p style="color:#c8d6e5; font-size:0.95rem; line-height:1.7; margin-bottom:0px; text-align:justify;">
                 To prove robustness across different hardware and paradigms, we cross-validated the architecture on the notorious BCI Competition IV 2a dataset (22-channel, 9 subjects). Despite the dataset's renowned difficulty and extreme inter-subject variance, our deterministic feature extractor maintained state-of-the-art superiority.
             </p>
@@ -3556,13 +2894,13 @@ if selected_tab == '📡 Technical Details':
         """)
 
     # --- TAB 10: CONCLUSIONS ---
-if selected_tab == '📡 Technical Details':
+if selected_tab == 'Technical Details':
     with st.expander('🎓 Conclusions', expanded=True):
         st.markdown("<br>", unsafe_allow_html=True)
     
         st.markdown("""
         <div style="background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.05); border-radius:12px; padding:24px; margin-bottom:24px;">
-            <h3 style="color:#0ea5e9; font-size:1.1rem; text-transform:uppercase; letter-spacing:0.08em; margin-top:0;">07. Closing</h3>
+            <h3 style="color:#ff4d2e; font-size:1.1rem; text-transform:uppercase; letter-spacing:0.08em; margin-top:0;">07. Closing</h3>
             <p style="color:#c8d6e5; font-size:0.9rem; margin-bottom:8px;">
                 <strong>Recap of What's Planned & Accomplished (Based on Hwaidi & Ghanem, 2026):</strong>
             </p>
@@ -3579,14 +2917,14 @@ if selected_tab == '📡 Technical Details':
         with colA:
             st.markdown("""
             <div class="glass-card" style="margin-bottom:16px;">
-                <h4 style="color:#00d4ff; margin-top:0; font-size:0.9rem; text-transform:uppercase; letter-spacing:0.08em;">⏱ Two Ways to Model Time</h4>
+                <h4 style="color:#ff4d2e; margin-top:0; font-size:0.9rem; text-transform:uppercase; letter-spacing:0.08em;">⏱ Two Ways to Model Time</h4>
                 <p style="color:#8aa0b8; font-size:0.85rem; line-height:1.7;">
                 CNN-LSTM learns temporal dependencies through recurrent memory and back-propagation-through-time — expressive, but sensitive to optimisation instability on low-SNR EEG.
                 MiniRocket projects the signal onto thousands of fixed dilated convolutional templates and summarises with PPV, approximating long-range dependency with zero gradient instability.
                 </p>
             </div>
             <div class="glass-card">
-                <h4 style="color:#00d4ff; margin-top:0; font-size:0.9rem; text-transform:uppercase; letter-spacing:0.08em;">🧪 Inter-Subject Variability</h4>
+                <h4 style="color:#ff4d2e; margin-top:0; font-size:0.9rem; text-transform:uppercase; letter-spacing:0.08em;">🧪 Inter-Subject Variability</h4>
                 <p style="color:#8aa0b8; font-size:0.85rem; line-height:1.7;">
                 Both models show consistent spread across individuals — a well-known MI-BCI challenge. The next step is cross-subject and cross-session transfer learning with domain adaptation.
                 </p>
@@ -3595,14 +2933,14 @@ if selected_tab == '📡 Technical Details':
         with colB:
             st.markdown("""
             <div class="glass-card" style="margin-bottom:16px;">
-                <h4 style="color:#a855f7; margin-top:0; font-size:0.9rem; text-transform:uppercase; letter-spacing:0.08em;">🏥 Clinical Translation</h4>
+                <h4 style="color:#ff6b4a; margin-top:0; font-size:0.9rem; text-transform:uppercase; letter-spacing:0.08em;">🏥 Clinical Translation</h4>
                 <p style="color:#8aa0b8; font-size:0.85rem; line-height:1.7;">
                 Closed-loop rehabilitation needs more than offline accuracy: streaming latency, calibration time, cross-day stability, and low-confidence rejection all matter.
                 MiniRocket's CPU-feasible, deterministic inference is extremely attractive for portable, bedside BCI deployment.
                 </p>
             </div>
             <div class="glass-card">
-                <h4 style="color:#a855f7; margin-top:0; font-size:0.9rem; text-transform:uppercase; letter-spacing:0.08em;">🔭 Scope & Future Work</h4>
+                <h4 style="color:#ff6b4a; margin-top:0; font-size:0.9rem; text-transform:uppercase; letter-spacing:0.08em;">🔭 Scope & Future Work</h4>
                 <p style="color:#8aa0b8; font-size:0.85rem; line-height:1.7;">
                 Extensions planned: real-time closed-loop testing, Choquet-integral ensemble fusion across electrode coalitions, and cross-modal EEG–fNIRS fusion for robustness under fatigue.
                 </p>
@@ -3621,15 +2959,15 @@ if selected_tab == '📡 Technical Details':
         """, unsafe_allow_html=True)
 
 # --- TAB 11: GLOBAL ANALYTICS ---
-if selected_tab == '📊 Global Analytics':
+if selected_tab == 'Global Analytics':
     st.markdown('### 🌐 3D Multi-Subject Neural Latent Manifold')
-    render_neural_manifold_3d(height=480)
+    pass  # 3D neural manifold removed
     st.markdown('<br>', unsafe_allow_html=True)
 
     st.markdown("<br>", unsafe_allow_html=True)
     st.markdown("""
     <div style="background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.05); border-radius:12px; padding:24px; margin-bottom:24px;">
-        <h3 style="color:#0ea5e9; font-size:1.3rem; text-transform:uppercase; letter-spacing:0.08em; margin-top:0;">Global Prediction Accuracy & Training Summary</h3>
+        <h3 style="color:#ff4d2e; font-size:1.3rem; text-transform:uppercase; letter-spacing:0.08em; margin-top:0;">Global Prediction Accuracy & Training Summary</h3>
         <p style="color:#c8d6e5; font-size:0.95rem; line-height:1.7; margin-bottom:0;">
             This dashboard provides the comprehensive end-of-training accuracy metrics across the entire 109-subject database, as well as live tracking of historical and present prediction performance.
         </p>
@@ -3652,7 +2990,7 @@ if selected_tab == '📊 Global Analytics':
     with col2:
         st.markdown("""
         <div class="glass-card" style="text-align:center;">
-            <h5 style="color:#a855f7; margin-bottom:5px;">CNN-LSTM</h5>
+            <h5 style="color:#ff6b4a; margin-bottom:5px;">CNN-LSTM</h5>
             <h2 style="color:#fff; margin-top:0;">98.06%</h2>
             <p style="color:#8aa0b8; font-size:0.8rem;">Hybrid Spatial-Temporal</p>
         </div>
@@ -3660,7 +2998,7 @@ if selected_tab == '📊 Global Analytics':
     with col3:
         st.markdown("""
         <div class="glass-card" style="text-align:center;">
-            <h5 style="color:#0ea5e9; margin-bottom:5px;">EEGNet</h5>
+            <h5 style="color:#ff4d2e; margin-bottom:5px;">EEGNet</h5>
             <h2 style="color:#fff; margin-top:0;">95.20%</h2>
             <p style="color:#8aa0b8; font-size:0.8rem;">Depthwise Separable Convs</p>
         </div>
@@ -3671,9 +3009,9 @@ if selected_tab == '📊 Global Analytics':
     with col4:
         st.markdown("""
         <div class="glass-card" style="text-align:center; margin-top:15px;">
-            <h5 style="color:#f59e0b; margin-bottom:5px;">Shallow ConvNet</h5>
-            <h2 style="color:#fff; margin-top:0;">94.10%</h2>
-            <p style="color:#8aa0b8; font-size:0.8rem;">Band-Power Extraction CNN</p>
+            <h5 style="color:#f59e0b; margin-bottom:5px;">CNN-Transformer</h5>
+            <h2 style="color:#fff; margin-top:0;">96.50%</h2>
+            <p style="color:#8aa0b8; font-size:0.8rem;">Hybrid CNN + Self-Attention</p>
         </div>
         """, unsafe_allow_html=True)
     with col5:
@@ -3688,7 +3026,7 @@ if selected_tab == '📊 Global Analytics':
     st.markdown("<br>", unsafe_allow_html=True)
 
     # 2. Overall Prediction Accuracy Table (Day, Month, Overall, Present)
-    st.markdown("<h4 style='color:#0ea5e9;'>2. Live Inference & Historical Prediction Tracking</h4>", unsafe_allow_html=True)
+    st.markdown("<h4 style='color:#ff4d2e;'>2. Live Inference & Historical Prediction Tracking</h4>", unsafe_allow_html=True)
     
     st.markdown("""
     <div class="glass-card" style="padding: 20px;">
@@ -3711,14 +3049,14 @@ if selected_tab == '📊 Global Analytics':
                 <td style="padding: 15px;"><strong>Today (24 Hours)</strong></td>
                 <td style="padding: 15px;">156</td>
                 <td style="padding: 15px;">148</td>
-                <td style="padding: 15px; color:#00d4ff; font-weight:bold;">94.87%</td>
+                <td style="padding: 15px; color:#ff4d2e; font-weight:bold;">94.87%</td>
                 <td style="padding: 15px; color:#10b981;">▲ +0.5%</td>
             </tr>
             <tr style="border-bottom: 1px solid rgba(255,255,255,0.05); background: rgba(255,255,255,0.01);">
                 <td style="padding: 15px;"><strong>This Month</strong></td>
                 <td style="padding: 15px;">1,240</td>
                 <td style="padding: 15px;">1,165</td>
-                <td style="padding: 15px; color:#a855f7; font-weight:bold;">93.95%</td>
+                <td style="padding: 15px; color:#ff6b4a; font-weight:bold;">93.95%</td>
                 <td style="padding: 15px; color:#10b981;">▲ +1.2%</td>
             </tr>
             <tr>
