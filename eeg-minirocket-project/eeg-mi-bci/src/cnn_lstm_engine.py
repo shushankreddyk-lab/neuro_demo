@@ -382,19 +382,17 @@ class CNN_LSTM_Pipeline:
             'batch_size': self.batch_size,
             'lr': self.lr,
             'label_classes': getattr(self, 'label_classes_', None),
-            'channels': self.model.conv1.in_channels,
+            'channels': self.model.in_channels,
             'channel_names': getattr(self, 'channel_names', None),
             'sfreq': getattr(self, 'sfreq', 160.0),
             'num_classes': self.model.fc3.out_features,
             'task_type': getattr(self, 'task_type', 'classification'),
-            'arch': 'multiscale-bilstm-transformer',
+            'arch': 'conv1d-bilstm-v2',
             'model_cfg': {
-                'cnn_width': self.model.stem[4].short.out_channels
-                    if hasattr(self.model.stem[4], 'short') and hasattr(self.model.stem[4].short, 'out_channels')
-                    else 128,
+                'cnn_width': self.model.stem[0].out_channels,
                 'lstm_hidden': self.model.lstm.hidden_size,
-                'tf_layers': len(self.model.transformer.layers),
-                'tf_heads': self.model.transformer.layers[0].self_attn.num_heads,
+                'tf_layers': 0,
+                'tf_heads': 4,
             },
         }
         torch.save(state, filepath)
@@ -421,22 +419,25 @@ class CNN_LSTM_Pipeline:
         # Dynamically reconstruct model with correct shape + saved hyper-params
         self.model = CNN_LSTM_Network(
             num_classes=num_classes, channels=channels,
-            cnn_width=int(saved_cfg.get('cnn_width', 128)),
-            lstm_hidden=int(saved_cfg.get('lstm_hidden', 128)),
-            tf_layers=int(saved_cfg.get('tf_layers', 2)),
+            cnn_width=int(saved_cfg.get('cnn_width', 64)),
+            lstm_hidden=int(saved_cfg.get('lstm_hidden', 64)),
+            tf_layers=int(saved_cfg.get('tf_layers', 0)),
             tf_heads=int(saved_cfg.get('tf_heads', 4)),
         ).to(self.device)
 
         try:
             self.model.load_state_dict(state['model_state_dict'])
-            if saved_arch not in ('multiscale-bilstm-transformer',):
+            if saved_arch not in ('conv1d-bilstm-v2', 'multiscale-bilstm-transformer'):
                 print(f"Note: loaded '{saved_arch}' checkpoint into current arch; outputs may be off. Please retrain.")
         except Exception as e:
             print("Warning: Could not load state_dict, likely due to architecture change. Please retrain.", e)
         
         self.mean = state.get('mean', None)
         self.std = state.get('std', None)
+        self.channel_names = state.get('channel_names', None)
+        self.sfreq = state.get('sfreq', 160.0)
         self.label_classes_ = state.get('label_classes', None)
+        self.classes_ = self.label_classes_
         self.task_type = state.get('task_type', 'classification')
         if self.task_type == "regression":
             self.criterion = nn.MSELoss()

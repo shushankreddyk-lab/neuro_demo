@@ -320,9 +320,14 @@ st.markdown("""
     .stButton>button[kind="primary"] {
         background: linear-gradient(90deg, #ff5630 0%, #ff8c1a 55%, #ffb300 100%) !important;
         border: none !important;
-        color: #120c0a !important;
+        color: #0b0705 !important;
         font-weight: 700 !important;
         box-shadow: 0 4px 20px rgba(255, 110, 48, 0.3) !important;
+    }
+    .stButton>button[kind="primary"] p,
+    .stButton>button[kind="primary"] span {
+        color: #0b0705 !important;
+        font-weight: 700 !important;
     }
     .stButton>button[kind="primary"]:hover {
         filter: brightness(1.06) !important;
@@ -1998,7 +2003,7 @@ if selected_tab == 'Live Inference':
     model_dir = os.path.join(os.path.dirname(__file__), '..', 'models')
     models = glob.glob(os.path.join(model_dir, '**', '*.pkl'), recursive=True) + glob.glob(os.path.join(model_dir, '**', '*.pth'), recursive=True)
     
-    model_options = [os.path.relpath(p, model_dir) for p in models]
+    model_options = [os.path.relpath(p, model_dir) for p in models if 'archive' not in os.path.relpath(p, model_dir).lower()]
     
     # Filter models strictly based on the global target dataset
     if "PhysioNet" in selected_dataset_str:
@@ -2114,8 +2119,59 @@ if selected_tab == 'Live Inference':
     # Allow user to configure uncertainty
     uncertainty_threshold = st.slider("Uncertainty Rejection Threshold (%)", min_value=25, max_value=99, value=60, step=5)
 
-    # Dynamically build target event options for all supported datasets
-    if "PhysioNet" in selected_dataset_str:
+    # Dynamically build target event / annotation options from uploaded file (or dataset defaults)
+    _file_ann_options = None
+    if inf_file is not None:
+        _cache_key = f"{inf_file.name}_{inf_file.size}"
+        if st.session_state.get('_inf_ann_cache_key') != _cache_key:
+            try:
+                import mne, uuid, scipy.io
+                _ext = '.' + inf_file.name.split('.')[-1].lower()
+                _tmp_scan = os.path.join(os.path.dirname(__file__), '..', 'artifacts', f"scan_{uuid.uuid4().hex}{_ext}")
+                os.makedirs(os.path.dirname(_tmp_scan), exist_ok=True)
+                with open(_tmp_scan, 'wb') as _f:
+                    _f.write(inf_file.getbuffer())
+                _ev_keys = []
+                if _ext == '.gdf':
+                    _raw_s = mne.io.read_raw_gdf(_tmp_scan, preload=False, verbose=False)
+                    _, _eid = mne.events_from_annotations(_raw_s, verbose=False)
+                    _ev_keys = list(_eid.keys())
+                elif _ext == '.edf':
+                    _raw_s = mne.io.read_raw_edf(_tmp_scan, preload=False, verbose=False)
+                    _, _eid = mne.events_from_annotations(_raw_s, verbose=False)
+                    _ev_keys = list(_eid.keys())
+                elif _ext == '.csv':
+                    _df_s = pd.read_csv(_tmp_scan, usecols=lambda c: c == 'Marker')
+                    if 'Marker' in _df_s.columns:
+                        _m_map = {3: 'Thumb', 4: 'Index', 5: 'Middle', 6: 'Ring', 7: 'Little'}
+                        _u_m = sorted([int(x) for x in np.unique(_df_s['Marker'].values) if int(x) in _m_map])
+                        _ev_keys = [_m_map[x] for x in _u_m]
+                elif _ext == '.mat':
+                    _mat_s = scipy.io.loadmat(_tmp_scan)
+                    if 'o' in _mat_s and 'marker' in _mat_s['o'][0, 0].dtype.names:
+                        _k_map = {1: 'Thumb', 2: 'Index', 3: 'Middle', 4: 'Ring'}
+                        _u_k = sorted([int(x) for x in np.unique(_mat_s['o'][0, 0]['marker'].flatten()) if int(x) in _k_map])
+                        _ev_keys = [_k_map[x] for x in _u_k]
+                try:
+                    os.remove(_tmp_scan)
+                except Exception:
+                    pass
+                _ANN_LABELS = {
+                    'T0': 'T0 (Rest)', 'T1': 'T1 (Left Fist / Both Fists)', 'T2': 'T2 (Right Fist / Both Feet)',
+                    '769': '769 (Left Hand)', '770': '770 (Right Hand)', '771': '771 (Both Feet)', '772': '772 (Tongue)',
+                }
+                if _ev_keys:
+                    _file_ann_options = [_ANN_LABELS.get(str(k).strip(), str(k).strip()) for k in _ev_keys]
+                st.session_state['_inf_ann_cache_key'] = _cache_key
+                st.session_state['_inf_ann_options'] = _file_ann_options
+            except Exception:
+                st.session_state['_inf_ann_cache_key'] = _cache_key
+                st.session_state['_inf_ann_options'] = None
+        _file_ann_options = st.session_state.get('_inf_ann_options')
+
+    if _file_ann_options:
+        target_options = _file_ann_options
+    elif "PhysioNet" in selected_dataset_str:
         target_options = ['T1 (Left Fist / Both Fists)', 'T2 (Right Fist / Both Feet)']
     elif "BCI" in selected_dataset_str:
         target_options = ['769 (Left Hand)', '770 (Right Hand)', '771 (Both Feet)', '772 (Tongue)']
@@ -2131,7 +2187,7 @@ if selected_tab == 'Live Inference':
         target_options = ['Valence', 'Arousal', 'Dominance']
     else:
         target_options = ['T1', 'T2']
-    target_event = st.selectbox('Select Target Event to Predict', target_options)
+    target_event = st.selectbox('Select Annotation / Target Event to Predict', target_options)
 
     # START PREDICTING button — always visible, validates inside
     predict_clicked = st.button(
@@ -2165,51 +2221,86 @@ if selected_tab == 'Live Inference':
                 ext = '.' + inf_file.name.split('.')[-1].lower()
                 import scipy.io
                 
+                preset_events, preset_event_id = None, None
                 if ext == '.gdf':
                     raw = mne.io.read_raw_gdf(temp_path, preload=True, verbose=False)
                 elif ext == '.edf':
                     raw = mne.io.read_raw_edf(temp_path, preload=True, verbose=False)
                 elif ext == '.csv':
                     df = pd.read_csv(temp_path)
-                    if 'id' in df.columns:
-                        df = df.drop(columns=['id'])
-                    data = df.values.T if df.shape[1] < df.shape[0] else df.values
-                    info = mne.create_info(ch_names=[str(i) for i in range(data.shape[0])], sfreq=250.0, ch_types='eeg')
-                    raw = mne.io.RawArray(data, info)
+                    if 'Marker' in df.columns:
+                        marker = df['Marker'].values
+                        ch_cols = [c for c in df.columns if c not in ('id', 'Time', 'Marker', 'Ref1', 'Ref2')]
+                        data = df[ch_cols].values.T.astype(np.float64)
+                        info = mne.create_info(ch_names=ch_cols, sfreq=512.0, ch_types='eeg')
+                        raw = mne.io.RawArray(data, info, verbose=False)
+                        diff_m = np.diff(np.pad(marker, (1, 0), constant_values=0))
+                        onsets = np.where((diff_m != 0) & (marker >= 3) & (marker <= 7))[0]
+                        preset_events = np.column_stack([onsets, np.zeros(len(onsets), dtype=int), marker[onsets].astype(int)]) if len(onsets) > 0 else np.empty((0, 3), dtype=int)
+                        preset_event_id = {'Thumb': 3, 'Index': 4, 'Middle': 5, 'Ring': 6, 'Little': 7}
+                    else:
+                        if 'id' in df.columns:
+                            df = df.drop(columns=['id'])
+                        data = df.values.T if df.shape[1] < df.shape[0] else df.values
+                        info = mne.create_info(ch_names=[str(i) for i in range(data.shape[0])], sfreq=250.0, ch_types='eeg')
+                        raw = mne.io.RawArray(data, info, verbose=False)
                 elif ext == '.mat':
                     mat = scipy.io.loadmat(temp_path)
                     if 'o' in mat:
-                        data = mat['o'][0,0]['data'].T
+                        o_struct = mat['o'][0,0]
+                        data = o_struct['data'].T.astype(np.float64)
                         info = mne.create_info(ch_names=[str(i) for i in range(data.shape[0])], sfreq=1000.0, ch_types='eeg')
-                        raw = mne.io.RawArray(data, info)
+                        raw = mne.io.RawArray(data, info, verbose=False)
+                        if 'marker' in o_struct.dtype.names:
+                            m_arr = o_struct['marker'].flatten()
+                            diff_m = np.diff(np.pad(m_arr, (1, 0), constant_values=0))
+                            onsets = np.where((diff_m > 0) & (m_arr > 0))[0]
+                            preset_events = np.column_stack([onsets, np.zeros(len(onsets), dtype=int), m_arr[onsets].astype(int)]) if len(onsets) > 0 else np.empty((0, 3), dtype=int)
+                            preset_event_id = {'Thumb': 1, 'Index': 2, 'Middle': 3, 'Ring': 4}
                     elif 'DREAMER' in mat:
                         data = mat['DREAMER'][0,0]['Data'][0,0]['EEG'][0,0]['stimuli'][0,0].T
                         sfreq = int(mat['DREAMER'][0,0]['EEG_SamplingRate'][0,0])
                         info = mne.create_info(ch_names=[str(i) for i in range(data.shape[0])], sfreq=sfreq, ch_types='eeg')
-                        raw = mne.io.RawArray(data, info)
+                        raw = mne.io.RawArray(data, info, verbose=False)
                     else:
                         raise ValueError("Unknown .mat format")
                 else:
                     raise ValueError(f"Unsupported ext: {ext}")
                     
-                try:
-                    events, event_id = mne.events_from_annotations(raw, verbose=False)
-                    st.write(f'**Found Annotations:** {event_id}')
-                except Exception:
-                    st.write(f'**No Annotations Found** (Raw array format)')
-                    events, event_id = [], {}
+                if preset_events is not None and preset_event_id is not None:
+                    events, event_id = preset_events, preset_event_id
+                    st.write(f'**Found Markers:** {event_id}')
+                else:
+                    try:
+                        events, event_id = mne.events_from_annotations(raw, verbose=False)
+                        st.write(f'**Found Annotations:** {event_id}')
+                    except Exception:
+                        events, event_id = [], {}
+                        st.write('**No Annotations Found** (Raw array format)')
                 
                 target_code = target_event.split(' ')[0]
                 target_int = event_id.get(target_code)
                 if target_int is None:
-                     target_int = event_id.get(target_code + ' ')
-                
+                    target_int = event_id.get(target_code + ' ')
                 if target_int is None:
-                    st.error(f'No {target_code} events found in this file!')
-                    st.stop()
+                    for _k, _v in event_id.items():
+                        if target_code.lower() in str(_k).lower():
+                            target_int = _v
+                            break
                 
-                target_events = [e for e in events if e[2] == target_int]
-                target_event_id = {target_code: target_int}
+                if target_int is None and len(event_id) == 0:
+                    st.info(f'No embedded event markers found in {inf_file.name}; using continuous 4.0s EEG windows for inference.')
+                    _sf = float(raw.info['sfreq'])
+                    _step = max(1, int(4.0 * _sf))
+                    _starts = np.arange(0, max(1, raw.n_times - _step), _step, dtype=int)
+                    target_events = [[int(s), 0, 1] for s in _starts[:50]]
+                    target_event_id = {target_code: 1}
+                elif target_int is None:
+                    st.error(f'No {target_code} events found in this file! Available: {list(event_id.keys())}')
+                    st.stop()
+                else:
+                    target_events = [e for e in events if e[2] == target_int]
+                    target_event_id = {target_code: target_int}
                 
                 from src.binary_parser import normalize_channel_names
                 raw.rename_channels(normalize_channel_names(raw.ch_names))
@@ -2236,7 +2327,7 @@ if selected_tab == 'Live Inference':
                     expected_channels = getattr(pipeline, 'channel_names', None)
                     target_samples = getattr(pipeline, 'seq_len', getattr(pipeline, 'samples', 656))
                     sfreq = getattr(pipeline, 'sfreq', 160.0)
-                    model_classes = getattr(pipeline, 'label_classes', getattr(pipeline, 'classes_', None))
+                    model_classes = getattr(pipeline, 'label_classes_', getattr(pipeline, 'label_classes', getattr(pipeline, 'classes_', None)))
                     
                     if expected_channels is None:
                         is_bci2a = 'bci2a' in model_name.lower()
@@ -2266,9 +2357,10 @@ if selected_tab == 'Live Inference':
                     
                     raw_copy = raw.copy()
                     
-                    # If model was saved with generic 'EEG_0' names but the channel counts match, bypass name check
+                    # If model was saved with generic 'EEG_0' names and raw has >= enough channels, slice & rename cleanly
                     is_generic_eeg = all(ch.startswith('EEG_') for ch in expected_channels)
-                    if is_generic_eeg and len(expected_channels) == len(raw_copy.ch_names):
+                    if is_generic_eeg and len(raw_copy.ch_names) >= len(expected_channels):
+                        raw_copy.pick(raw_copy.ch_names[:len(expected_channels)])
                         rename_dict = {old: new for old, new in zip(raw_copy.ch_names, expected_channels)}
                         raw_copy.rename_channels(rename_dict)
                         missing_ch = []
@@ -2315,7 +2407,12 @@ if selected_tab == 'Live Inference':
                     if X_model.shape[0] == 0:
                         st.error(f"No valid epochs extracted for {model_name}.")
                         continue
-                        
+
+                    # Per-trial channel Z-score standardization (matches training pipeline, unit-invariant)
+                    _m = X_model.mean(axis=2, keepdims=True)
+                    _s = X_model.std(axis=2, keepdims=True) + 1e-6
+                    X_model = ((X_model - _m) / _s).astype(np.float32)
+
                     model_Xs[model_name] = X_model
                     
                     # Store class labels from the checkpoint
@@ -2430,7 +2527,7 @@ if selected_tab == 'Live Inference':
                         margin=dict(l=0, r=0, t=10, b=10),
                         height=250,
                         xaxis=dict(showgrid=True, gridcolor='#333', range=[0, max_time], title="Time (s)"),
-                        yaxis=dict(showgrid=True, gridcolor='#333', range=[-20, 20], zeroline=True, zerolinecolor='#555'),
+                        yaxis=dict(showgrid=True, gridcolor='#333', range=[-4, 4], zeroline=True, zerolinecolor='#555'),
                         font=dict(color='#ccc'),
                         showlegend=False
                     )
@@ -2465,7 +2562,6 @@ if selected_tab == 'Live Inference':
                     
                     start_t = time.time()
                     try:
-                        # We only evaluate on the first trial for accurate latency and matching visualization
                         x_infer = X_model[0:1]
                         
                         is_prob_index = False

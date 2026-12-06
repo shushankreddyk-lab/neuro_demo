@@ -110,7 +110,7 @@ class EEGNet_Pipeline:
             self.criterion = nn.MSELoss()
         else:
             self.criterion = nn.CrossEntropyLoss(label_smoothing=label_smoothing)
-        self.optimizer = optim.AdamW(self.model.parameters(), lr=self.lr, weight_decay=1e-2)
+        self.optimizer = optim.AdamW(self.model.parameters(), lr=self.lr, weight_decay=5e-2)
         self.scheduler = optim.lr_scheduler.CosineAnnealingLR(self.optimizer, T_max=max(1, epochs), eta_min=1e-6)
         
         self.training_time = 0.0
@@ -202,7 +202,10 @@ class EEGNet_Pipeline:
             val_y_t = torch.tensor(y_val, dtype=torch.long).to(self.device)
 
         start_time = time.time()
-        
+        best_val_acc = -1.0
+        best_state = None
+        patience_limit = self.patience if self.patience < 9999 else 8
+
         for epoch in range(self.epochs):
             self.model.train()
             running_loss = 0.0
@@ -211,6 +214,11 @@ class EEGNet_Pipeline:
             
             for batch_X, batch_y in dataloader:
                 batch_X, batch_y = batch_X.to(self.device), batch_y.to(self.device)
+                # Regularizing EEG augmentation (jitter + mild channel dropout) to curb train-val gap
+                batch_X = batch_X + 0.05 * torch.randn_like(batch_X)
+                if batch_X.shape[2] > 4:
+                    ch_mask = (torch.rand(batch_X.shape[0], 1, batch_X.shape[2], 1, device=self.device) > 0.10).float()
+                    batch_X = batch_X * ch_mask
 
                 self.optimizer.zero_grad()
                 if self.amp:
@@ -267,17 +275,23 @@ class EEGNet_Pipeline:
                 "val_acc": val_acc
             }), flush=True)
                 
-            # Early stopping effectively disabled (patience=9999 by default)
-            if X_val is not None and self.patience < 9999:
+            # Track best validation checkpoint & early stop to keep Train-Val gap low
+            if X_val is not None:
+                if val_acc > best_val_acc:
+                    best_val_acc = val_acc
+                    best_state = {k: v.detach().cpu().clone() for k, v in self.model.state_dict().items()}
                 best = max(self.history["val_acc"]) if self.history["val_acc"] else val_acc
                 bad = sum(1 for v in reversed(self.history["val_acc"]) if v < best)
-                if bad >= self.patience:
+                if bad >= patience_limit:
                     if progress_callback:
                         progress_callback(epoch + 1, train_loss, train_acc, val_loss, val_acc)
                     break
 
             if progress_callback:
                 progress_callback(epoch + 1, train_loss, train_acc, val_loss, val_acc)
+
+        if best_state is not None:
+            self.model.load_state_dict({k: v.to(self.device) for k, v in best_state.items()})
 
         self.training_time = time.time() - start_time
         return self
@@ -361,14 +375,18 @@ class EEGNet_Pipeline:
         
         channels = state.get('channels', 64)
         num_classes = state.get('num_classes', 4)
-        samples = state.get('samples', 656)
+        samples = state.get('samples', None)
         sd = state.get('model_state_dict', {})
-        if samples is None and 'fc.weight' in sd:
+        f2_val = int(saved_cfg.get('F2', 64) or 64)
+        if 'fc.weight' in sd:
             try:
                 fc_in = int(sd['fc.weight'].shape[1])
-                samples = (fc_in // int(saved_cfg.get('F2', 64) or 64)) * 32
+                expected_fc_in = (int(samples) // 32) * f2_val if samples is not None else -1
+                if expected_fc_in != fc_in:
+                    samples = (fc_in // f2_val) * 32
             except Exception:
-                samples = 656
+                if samples is None:
+                    samples = 656
         if samples is None:
             samples = 656
         self.samples = samples
@@ -395,6 +413,7 @@ class EEGNet_Pipeline:
         self.mean = state.get('mean', None)
         self.std = state.get('std', None)
         self.label_classes_ = state.get('label_classes', None)
+        self.classes_ = self.label_classes_
         self.epochs = state.get('epochs', 100)
         self.batch_size = state.get('batch_size', 64)
         self.lr = state.get('lr', 1e-3)

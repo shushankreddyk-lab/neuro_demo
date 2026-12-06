@@ -134,7 +134,7 @@ class CNN_Transformer_Pipeline:
             yi = torch.tensor(y, dtype=y_dtype)
         
         ds = torch.utils.data.TensorDataset(X_t, yi)
-        dl = torch.utils.data.DataLoader(ds, batch_size=self.batch_size, shuffle=True, pin_memory=True)
+        dl = torch.utils.data.DataLoader(ds, batch_size=self.batch_size, shuffle=True, pin_memory=True, drop_last=(len(ds) > self.batch_size and len(ds) % self.batch_size == 1))
         
         if X_val is not None and y_val is not None:
             X_v = torch.tensor(X_val, dtype=torch.float32)
@@ -148,7 +148,7 @@ class CNN_Transformer_Pipeline:
         else:
             val_dl = None
             
-        opt = torch.optim.AdamW(self.model.parameters(), lr=self.lr, weight_decay=1e-2)
+        opt = torch.optim.AdamW(self.model.parameters(), lr=self.lr, weight_decay=5e-2)
         sched = torch.optim.lr_scheduler.OneCycleLR(
             opt, max_lr=self.lr, steps_per_epoch=len(dl), epochs=self.epochs
         )
@@ -158,12 +158,16 @@ class CNN_Transformer_Pipeline:
             total = len(yi)
             class_weights = total / (len(self.classes_) * class_counts)
             class_weights = torch.tensor(class_weights, dtype=torch.float32).to(self.device)
-            crit = nn.CrossEntropyLoss(weight=class_weights, label_smoothing=0.05)
+            crit = nn.CrossEntropyLoss(weight=class_weights, label_smoothing=0.10)
         else:
             crit = nn.MSELoss()
         
         amp = self.device.type == "cuda"
         scaler = torch.amp.GradScaler("cuda") if amp else None
+        best_val_acc = -1.0
+        best_state = None
+        bad_epochs = 0
+        patience = 8
         
         for epoch in range(self.epochs):
             self.model.train()
@@ -172,6 +176,10 @@ class CNN_Transformer_Pipeline:
             train_total = 0
             for bx, by in dl:
                 bx, by = bx.to(self.device), by.to(self.device)
+                bx = bx + 0.05 * torch.randn_like(bx)
+                if bx.shape[1] > 4:
+                    ch_mask = (torch.rand(bx.shape[0], bx.shape[1], 1, device=self.device) > 0.10).float()
+                    bx = bx * ch_mask
                 opt.zero_grad()
                 if amp:
                     with torch.amp.autocast("cuda"):
@@ -227,6 +235,16 @@ class CNN_Transformer_Pipeline:
                     "train_acc": train_acc, 
                     "val_acc": val_acc
                 }), flush=True)
+                if val_acc > best_val_acc:
+                    best_val_acc = val_acc
+                    best_state = {k: v.detach().cpu().clone() for k, v in self.model.state_dict().items()}
+                    bad_epochs = 0
+                else:
+                    bad_epochs += 1
+                    if bad_epochs >= patience:
+                        break
+        if best_state is not None:
+            self.model.load_state_dict({k: v.to(self.device) for k, v in best_state.items()})
             
         self.training_time = time.time() - start_time
         return self
@@ -301,6 +319,7 @@ class CNN_Transformer_Pipeline:
         if self.feat_mean is None: self.feat_mean = state.get('feat_mean')
         if self.feat_std is None: self.feat_std = state.get('feat_std')
         self.classes_ = state.get('classes_')
+        self.label_classes_ = self.classes_
         self.training_time = state.get('training_time', 0.0)
         
         self.model.eval()

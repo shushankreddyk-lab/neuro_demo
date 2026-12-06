@@ -292,4 +292,6 @@ class MiniRocketPipeline:
         self.feat_mean = state['feat_mean']
         self.feat_std = state['feat_std']
         self.classes_ = state['classes_']
+        self.label_classes_ = self.classes_
         self.training_time = state.get('training_time', 0.0)
+        return self
